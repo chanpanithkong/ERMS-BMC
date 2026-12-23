@@ -7,8 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.auth import BackgroundJobRun
 from app.models.base import as_utc, utc_now
+from app.services.agreement_service import run_agreement_jobs
 from app.services.approval_service import notify_roles
 from app.services.common import verify_audit_chain
+from app.services.unit_service import apply_due_prices
 
 
 async def last_verified_seq(db: AsyncSession) -> int:
@@ -30,6 +32,13 @@ async def run_audit_verification(db: AsyncSession) -> Dict[str, Any]:
 
 
 async def daily_jobs(db: AsyncSession) -> None:
+    """Runs with every housekeeping round; each part does nothing when there is nothing to do."""
+    await apply_due_prices(db)
+    await db.commit()
+    done = await run_agreement_jobs(db)
+    if any(done.values()):
+        db.add(BackgroundJobRun(job_name="agreements", status="SUCCESS", summary=json.dumps(done)))
+        await db.commit()
     last = (
         await db.execute(select(BackgroundJobRun.ran_at).where(BackgroundJobRun.job_name == "audit_verification").order_by(BackgroundJobRun.ran_at.desc()).limit(1))
     ).scalar()

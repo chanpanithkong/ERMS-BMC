@@ -4,11 +4,14 @@ import unicodedata
 import uuid
 from datetime import date
 from typing import Any, Dict, Iterable, List, Optional
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import CurrentUser
 from app.core.security import blind_index
+from app.models.agreement import BLOCKING, AgreementTenant, RentalAgreement
+from app.models.org import Branch
+from app.models.property import Property
 from app.models.tenant import Tenant, TenantContact, TenantIdentification
 from app.schemas.common import phone_key
 
@@ -65,7 +68,7 @@ async def find_duplicates(
     hits.pop(exclude_id, None)
     if not hits:
         return []
-    visible = set((await db.execute(select(Tenant.id).where(Tenant.id.in_(hits), Tenant.branch_id.in_(cu.branch_ids())))).scalars())
+    visible = set((await db.execute(select(Tenant.id).where(Tenant.id.in_(hits), tenant_filter(cu)))).scalars())
     out = []
     for t in (await db.execute(select(Tenant).where(Tenant.id.in_(hits), Tenant.company_id == company_id))).scalars():
         seen = t.id in visible
@@ -78,9 +81,16 @@ async def find_duplicates(
 
 
 async def open_obligations(db: AsyncSession, tenant_id: uuid.UUID) -> List[str]:
-    """BR-TEN-003: reasons why a tenant cannot be deactivated.
+    """BR-TEN-003: reasons why a tenant cannot be deactivated. Balances and deposits (Phase 3) add theirs here."""
+    q = (select(RentalAgreement.agreement_no, RentalAgreement.status).join(AgreementTenant, AgreementTenant.agreement_id == RentalAgreement.id)
+         .where(AgreementTenant.tenant_id == tenant_id, RentalAgreement.status.in_(BLOCKING)))
+    return [f"Agreement {no or ''} ({status})".replace("  ", " ") for no, status in (await db.execute(q)).all()]
 
-    Agreements (Phase 2), balances and deposits (Phase 3) add their checks here. Until then only the
-    status tells: ACTIVE is set by agreement activation alone, and ACTIVE has no transition to INACTIVE.
-    """
-    return []
+
+def tenant_filter(cu: CurrentUser):
+    """BR-SEC-001. Whole branches show their tenants. Access to single properties shows the tenants of agreements there,
+    and those of the branch who have no agreement yet, so an agreement can be prepared for them."""
+    mine = exists().where(AgreementTenant.tenant_id == Tenant.id, RentalAgreement.id == AgreementTenant.agreement_id, Property.id == RentalAgreement.property_id, cu.property_filter())
+    anywhere = exists().where(AgreementTenant.tenant_id == Tenant.id)
+    whole = Tenant.branch_id.in_(select(Branch.id).where(or_(Branch.id.in_(cu.scopes["BRANCH"]), Branch.company_id.in_(cu.scopes["COMPANY"]))))
+    return or_(whole, mine, and_(Tenant.branch_id.in_(cu.branch_ids()), ~anywhere))

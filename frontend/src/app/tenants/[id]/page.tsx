@@ -1,6 +1,7 @@
 "use client";
 
 import React, { use, useState } from "react";
+import Link from "next/link";
 import { Eye, Flag, Pencil, Plus, Trash2, UserSquare2 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { DocumentsPanel } from "@/components/documents-panel";
@@ -34,6 +35,22 @@ const NOTE: Field[] = [
   { key: "note_date", label: "Date", type: "date", required: true },
   { key: "body", label: "Text", type: "textarea", required: true },
 ];
+
+interface Rental { id: string; agreement_no: string | null; status: string; role: string; property_code: string; units: string[]; start_date: string; end_date: string | null }
+
+function HistoryTab({ tenantId }: { tenantId: string }) {
+  const { tr } = useAuth();
+  const { data, error } = useData<{ agreements: Rental[] }>(`/tenants/${tenantId}/history`);
+  return (
+    <Section title="Rental history" description="Invoices, payments and deposits follow with those modules.">
+      <Notice>{error}</Notice>
+      <DataTable<Rental> rows={data?.agreements ?? null} columns={[
+        { label: "Agreement", cell: (a) => <Link className="text-primary hover:underline" href={`/agreements/${a.id}`}>{a.agreement_no ?? tr("Draft")}</Link> }, { label: "Role", cell: (a) => tr(a.role) }, { label: "Units", cell: (a) => `${a.property_code} · ${a.units.join(", ")}` },
+        { label: "Period", cell: (a) => <span className="tabular-nums">{fmtDate(a.start_date)} → {a.end_date ? fmtDate(a.end_date) : tr("no fixed end")}</span> }, { label: "Status", cell: (a) => <StatusBadge status={a.status} /> },
+      ]} />
+    </Section>
+  );
+}
 
 export default function TenantPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -130,7 +147,7 @@ export default function TenantPage({ params }: { params: Promise<{ id: string }>
           { label: "Status", cell: (n) => can("tenant_notes", "update") ? <button type="button" className="cursor-pointer" title={tr("Change status")} onClick={() => run(async () => { await apiSend("POST", `${base}/notes/${n.id}/status`, { status: n.status === "OPEN" ? "RESOLVED" : "OPEN" }); reload(); })}><StatusBadge status={n.status} /></button> : ts(n.status) },
         ]} />
       </Section>}
-      {tab === "history" && <Section title="Rental history"><p className="py-6 text-center text-sm text-muted-foreground khmer-safe">{tr("Agreements, invoices, payments and deposits will appear here when those modules are delivered.")}</p></Section>}
+      {tab === "history" && <HistoryTab tenantId={id} />}
     </div>
   );
 }

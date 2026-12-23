@@ -1,29 +1,35 @@
 # Traceability: ERMS (RMS-RENT-SRS-001)
 
-`done`: built and tested. `partial`: built as far as Phase 1 allows, the note says what is missing. `todo`: not started.
+`done`: built and tested. `partial`: built as far as the finished phases allow, the note says what is missing. `todo`: not started.
 
 | Phase | done | partial | todo |
 |---|---|---|---|
-| 1 | 40 | 9 | 2 |
-| 2 | 1 | 2 | 25 |
-| 3 | 0 | 0 | 53 |
-| 4 | 0 | 0 | 45 |
+| 1 | 43 | 8 | 0 |
+| 2 | 24 | 4 | 0 |
+| 3 | 8 | 1 | 44 |
+| 4 | 2 | 4 | 39 |
 | 5 | 0 | 1 | 40 |
 | 6 | 0 | 2 | 14 |
 
 The modules belong to the phases as in SRS chapter 23; an item of a later phase can already be partly built.
 
-## Phase 1 acceptance criteria
+## Acceptance criteria
 
 | ID | Criterion | Tests | Status |
 |---|---|---|---|
-| AC-01 | Users act only within their scope and permissions | `test_at_auth_01…`, `test_property_scope_is_narrower_than_branch`, `test_every_endpoint_needs_sign_in`, `test_document_scope_and_retention` | Met for the Phase 1 modules |
+| AC-01 | Users act only within their scope and permissions | `test_at_auth_01…`, `test_property_scope_is_narrower_than_branch`, `test_every_endpoint_needs_sign_in`, `test_document_scope_and_retention` | Met for the modules built |
 | AC-02 | Financial permissions are separated from administration | `test_at_auth_02…`, `test_administrator_cannot_widen_a_role_alone` | Met |
-| AC-15 | Critical actions are audited, logs show tampering | `test_tc_sec_003…`, `test_audit_content_search_and_export`, `test_concurrency` | Met for the Phase 1 actions; AT-AUD-01 (rent amendment) needs Phase 2 |
+| AC-03 | No overlapping agreements for a unit | `test_no_overlap`, `test_shared_rooms_count_beds`, `test_concurrency` (parallel requests on PostgreSQL) | Met |
+| AC-04 | Signed agreements cannot be changed, only amended | `test_active_agreement_is_immutable`, `test_amend_units_term_and_conversion` | Met |
+| AC-15 | Critical actions are audited, logs show tampering | `test_tc_sec_003…`, `test_audit_content_search_and_export`, `test_concurrency` | Met for the actions built |
 
 ## Choices made where the SRS is open or contradicts itself
 
 - Lists use `page` and `page_size`, not cursors.
+- A draft agreement holds no units; they are held from the submission (D-05).
+- Short-term agreements end on the check-out day and are billed by nights; other agreements use calendar months unless changed (D-02).
+- The due day is a day of the first month of each period, and never before the charge begins.
+- The start of an agreement without the deposit or advance rent needs the General Manager or Owner.
 - `Idempotency-Key` starts with payments in Phase 3.
 - Edits of companies, branches, properties and tenants need `If-Match` with the record version; an old version gives 409 VERSION_CONFLICT.
 - A tenant belongs to the branch that registered it, until agreements link it to properties.
@@ -42,37 +48,37 @@ The modules belong to the phases as in SRS chapter 23; an item of a later phase 
 | FR-AUTH-003 | Must | Password reset | /login, /reset-password, /activate, /account, /users | AT-AUTH-103 | test_auth | done |  |
 | FR-AUTH-004 | Must | User activation and deactivation | /login, /reset-password, /activate, /account, /users | AT-AUTH-104 | test_auth | done |  |
 | FR-AUTH-005 | Must | Roles and permissions | /users, /approvals | AT-AUTH-105 | test_auth | done |  |
-| FR-AUTH-006 | Must | Company, branch and property scope | all | AT-AUTH-01 | test_auth, test_documents_audit, test_tenants | done | AT-AUTH-01 tested with a property of another branch; units start in Phase 2. |
-| FR-AUTH-007 | Must | Approval limits | /users, /approvals | AT-AUTH-03 | test_auth | partial | Limits and routing work. AT-AUTH-03 is tested on the approval engine with a test request; refunds start in Phase 3. The answer is 200 with outcome ROUTED (SRS error table says 403 LIMIT_EXCEEDED, AT-AUTH-03 says the request moves on). |
+| FR-AUTH-006 | Must | Company, branch and property scope | all | AT-AUTH-01 | test_auth, test_documents_audit, test_tenants, test_units, test_agreements | done |  |
+| FR-AUTH-007 | Must | Approval limits | /users, /approvals | AT-AUTH-03 | test_auth, test_agreements | partial | Limits and routing work, also for rent discounts. Refunds start in Phase 3. The answer is 200 with outcome ROUTED (SRS error table says 403 LIMIT_EXCEEDED, AT-AUTH-03 says the request moves on). |
 | FR-AUTH-008 | Must | Separation of administration and finance | /users, /approvals | AT-AUTH-02 | test_auth | done |  |
 | FR-AUTH-009 | Must | Session management | /login, /reset-password, /activate, /account, /users | AT-AUTH-106 | test_auth | done |  |
 | FR-AUTH-010 | Must | Failed sign-in protection | /login, /reset-password, /activate, /account, /users | AT-AUTH-107 | test_auth | done |  |
 | FR-AUTH-011 | Should | Optional multi-factor authentication | /login, /reset-password, /activate, /account, /users | AT-AUTH-108 | test_auth | done |  |
-| FR-AUTH-012 | Must | Server-side authorisation | all | AT-AUTH-01 | test_auth, test_documents_audit, test_tenants | done | AT-AUTH-01 tested with a property of another branch; units start in Phase 2. |
+| FR-AUTH-012 | Must | Server-side authorisation | all | AT-AUTH-01 | test_auth, test_documents_audit, test_tenants, test_units, test_agreements | done |  |
 | FR-AUTH-013 | Should | Access review | /users | AT-AUTH-109 | test_auth | done |  |
 | FR-ORG-001 | Must | Company profile | /settings | AT-ORG-101 | test_org_properties | done | The logo is a document of category Company logo. |
 | FR-ORG-002 | Must | Branch management | /settings | AT-ORG-102 | test_org_properties | done |  |
 | FR-ORG-003 | Must | Currencies | /settings | AT-ORG-103 | test_org_properties | done |  |
 | FR-ORG-004 | Must | Exchange rates | /settings | AT-ORG-01 | test_org_properties | partial | Rates are append-only with source and date. Storing the rate on a payment (AT-ORG-01) starts in Phase 3. |
-| FR-ORG-005 | Must | Document numbering | /settings | AT-ORG-104 | test_org_properties, test_concurrency | done | Patterns are versioned. Only tenant codes are issued so far. |
+| FR-ORG-005 | Must | Document numbering | /settings | AT-ORG-104 | test_org_properties, test_concurrency, test_agreements | done | Patterns are versioned. Tenant and agreement numbers are issued. |
 | FR-ORG-006 | Must | Tax and fee codes | /settings | AT-ORG-02 | test_org_properties | done | No tax rate is preset. |
 | FR-ORG-007 | Must | Cambodian address structure | /settings | AT-ORG-105 | test_org_properties | done |  |
 | FR-ORG-008 | Must | Localisation settings | /settings | AT-ORG-106 | test_org_properties | done |  |
-| FR-ORG-009 | Must | Document templates | /settings | AT-ORG-107 | test_org_properties | partial | Versioned template texts. Printing documents from them starts with Phase 2 and 3. |
-| FR-ORG-010 | Must | Rental term defaults | /settings | AT-ORG-108 | test_org_properties | partial | Defaults are kept per company or property; agreements use them from Phase 2. |
+| FR-ORG-009 | Must | Document templates | /settings | AT-ORG-107 | test_org_properties, test_agreements | partial | Agreements are printed from the versioned templates. Invoices and receipts follow in Phase 3. |
+| FR-ORG-010 | Must | Rental term defaults | /settings | AT-ORG-108 | test_org_properties, test_agreements | done | New agreements start with the defaults of the company or property. |
 | FR-TEN-001 | Must | Individual tenant registration | /tenants, /tenants/[id] | AT-TEN-101 | test_tenants | done |  |
 | FR-TEN-002 | Must | Business tenant registration | /tenants, /tenants/[id] | AT-TEN-102 | test_tenants | done |  |
 | FR-TEN-003 | Must | Tenant code generation | /tenants | AT-TEN-103 | test_tenants, test_concurrency | done |  |
 | FR-TEN-004 | Must | Contacts and addresses | /tenants, /tenants/[id] | AT-TEN-104 | test_tenants | done |  |
 | FR-TEN-005 | Must | Identification information | /tenants, /tenants/[id] | AT-TEN-02 | test_tenants | done |  |
 | FR-TEN-006 | Should | Emergency contacts and representatives | /tenants, /tenants/[id] | AT-TEN-105 | test_tenants | done |  |
-| FR-TEN-007 | Must | Co-tenants, guarantors and relationships | /tenants/[id] | AT-TEN-106 | test_tenants | partial | Relationships between tenants; roles in agreements start in Phase 2. |
+| FR-TEN-007 | Must | Co-tenants, guarantors and relationships | /tenants/[id], /agreements/new | AT-TEN-106 | test_tenants, test_agreements | done |  |
 | FR-TEN-008 | Must | Duplicate detection | /tenants | AT-TEN-01 | test_tenants | done | Going on in spite of a match needs the tenants approve permission and a reason. A match outside the user's branches is reported without the name. |
-| FR-TEN-009 | Must | Tenant status | /tenants/[id] | AT-TEN-107 | test_tenants | partial | Prospect, Inactive and Flagged. Active and Former come from agreements (Phase 2). |
-| FR-TEN-010 | Must | Rental, payment and deposit history | /tenants/[id] | AT-TEN-108 |  | todo | The Rental history tab is empty until agreements and payments exist (Phases 2 and 3). |
+| FR-TEN-009 | Must | Tenant status | /tenants/[id] | AT-TEN-107 | test_tenants, test_agreements | partial | Prospect, Active, Inactive and Flagged. Former starts with move-out in Phase 4. |
+| FR-TEN-010 | Must | Rental, payment and deposit history | /tenants/[id] | AT-TEN-108 | test_agreements | partial | Agreements and units; invoices, payments, balances and deposits follow in Phase 3. |
 | FR-TEN-011 | Must | Tenant documents | /tenants, /tenants/[id] | AT-TEN-109 | test_tenants | done |  |
 | FR-TEN-012 | Should | Internal notes and complaints | /tenants, /tenants/[id] | AT-TEN-110 | test_tenants | done |  |
-| FR-TEN-013 | Must | Multiple units per tenant |  | AT-TEN-111 |  | todo | Needs agreements (Phase 2). |
+| FR-TEN-013 | Must | Multiple units per tenant | /tenants/[id] | AT-TEN-111 | test_agreements | done |  |
 | FR-DOC-001 | Must | Document categories | Documents tabs | AT-DOC-101 | test_documents_audit | done |  |
 | FR-DOC-002 | Must | Attachments and metadata | Documents tabs | AT-DOC-102 | test_documents_audit | done |  |
 | FR-DOC-003 | Must | Versioning | Documents tabs | AT-DOC-103 | test_documents_audit | done |  |
@@ -82,7 +88,7 @@ The modules belong to the phases as in SRS chapter 23; an item of a later phase 
 | FR-DOC-007 | Must | File validation and scanning | Documents tabs | AT-DOC-02 | test_documents_audit | done | Scanning needs a ClamAV server (CLAMAV_HOST). Tested with a stand-in, not with a real ClamAV. |
 | FR-DOC-008 | Should | Retention policies | /audit-logs, /settings | AT-DOC-105 | test_documents_audit | partial | Retention per category, legal hold and a list of documents that are due. Nothing is deleted automatically: that is decision D-20. |
 | FR-DOC-009 | Must | No public access | Documents tabs | AT-DOC-106 | test_documents_audit | done |  |
-| FR-AUD-001 | Must | Audited actions | /audit-logs | AT-AUD-01 | test_documents_audit | partial | Every action built so far is audited. Agreements, invoices and payments follow with their modules. |
+| FR-AUD-001 | Must | Audited actions | /audit-logs | AT-AUD-01 | test_documents_audit, test_agreements | partial | Every action built so far is audited. Invoices and payments follow with their modules. |
 | FR-AUD-002 | Must | Audit record content | /audit-logs | AT-AUD-01 | test_documents_audit | done |  |
 | FR-AUD-003 | Must | Tamper protection | /audit-logs | AT-AUD-02 | test_documents_audit | done |  |
 | FR-AUD-004 | Must | No sensitive values | /audit-logs | AT-AUD-101 | test_documents_audit | done |  |
@@ -94,50 +100,50 @@ The modules belong to the phases as in SRS chapter 23; an item of a later phase 
 | ID | Priority | Title | Page | SRS tests | Test file | Status | Note |
 |---|---|---|---|---|---|---|---|
 | FR-PROP-001 | Must | Property register | /properties | AT-PROP-101 | test_org_properties | done |  |
-| FR-PROP-002 | Should | Buildings and floors | /properties/[id] | AT-PROP-102 | test_org_properties | partial | Buildings and floors; grouping units starts in Phase 2. |
-| FR-PROP-003 | Must | Unit register |  | AT-PROP-103 |  | todo |  |
-| FR-PROP-004 | Must | Configurable unit types and attributes |  | AT-PROP-104 |  | todo |  |
-| FR-PROP-005 | Must | Unit status control |  | AT-PROP-02 |  | todo |  |
-| FR-PROP-006 | Must | No overlapping occupancy |  | AT-PROP-01 |  | todo |  |
-| FR-PROP-007 | Must | Availability search |  | AT-PROP-105 |  | todo |  |
-| FR-PROP-008 | Should | Unit inventory |  | AT-PROP-106 |  | todo |  |
-| FR-PROP-009 | Should | Photographs and documents | /properties/[id] | AT-PROP-107 | test_documents_audit | partial | Documents on properties; units start in Phase 2. |
-| FR-PROP-010 | Must | Base price history |  | AT-PROP-03 |  | todo |  |
-| FR-PROP-011 | Should | Inspection and maintenance history |  | AT-PROP-108 |  | todo |  |
-| FR-PROP-012 | Should | Unit retirement |  | AT-PROP-109 |  | todo |  |
-| FR-PROP-013 | Should | Unit import |  | AT-PROP-110 |  | todo |  |
-| FR-AGR-001 | Must | Draft agreement |  | AT-AGR-101 |  | todo |  |
-| FR-AGR-002 | Must | Agreement numbering |  | AT-AGR-102 |  | todo |  |
-| FR-AGR-003 | Must | Multiple units and tenants |  | AT-AGR-04 |  | todo |  |
-| FR-AGR-004 | Must | Commercial terms |  | AT-AGR-103 |  | todo |  |
-| FR-AGR-005 | Must | Availability validation |  | AT-AGR-104 |  | todo |  |
-| FR-AGR-006 | Must | Approval workflow |  | AT-AGR-105 |  | todo |  |
-| FR-AGR-007 | Must | Agreement document generation |  | AT-AGR-106 |  | todo |  |
-| FR-AGR-008 | Must | Signing and acknowledgement |  | AT-AGR-107 |  | todo |  |
-| FR-AGR-009 | Must | Activation |  | AT-AGR-03 |  | todo |  |
-| FR-AGR-010 | Must | Status control |  | AT-AGR-02 |  | todo |  |
-| FR-AGR-011 | Must | Executed versions preserved |  | AT-AGR-01 |  | todo |  |
-| FR-AGR-012 | Must | Amendment workflow |  | AT-AGR-01 |  | todo |  |
-| FR-AGR-013 | Must | Cancellation before commencement |  | AT-AGR-108 |  | todo |  |
-| FR-AGR-014 | Must | Contract history |  | AT-AGR-109 |  | todo |  |
-| FR-AGR-015 | Must | End-of-term handling |  | AT-AGR-110 |  | todo |  |
+| FR-PROP-002 | Should | Buildings and floors | /properties/[id] | AT-PROP-102 | test_org_properties, test_units | done |  |
+| FR-PROP-003 | Must | Unit register | /units, /units/[id] | AT-PROP-103 | test_units | done | Unit codes are unique in the company. A new unit is Unavailable until it is released for letting. |
+| FR-PROP-004 | Must | Configurable unit types and attributes | /settings | AT-PROP-104 | test_units | done | Capacity above 1 lets several agreements share a unit (beds). |
+| FR-PROP-005 | Must | Unit status control | /units, /units/[id] | AT-PROP-02 | test_units | done |  |
+| FR-PROP-006 | Must | No overlapping occupancy | /agreements | AT-PROP-01 | test_agreements, test_concurrency | done | Locks in the application and, on PostgreSQL, a database constraint. |
+| FR-PROP-007 | Must | Availability search | /units, /units/[id] | AT-PROP-105 | test_units | done |  |
+| FR-PROP-008 | Should | Unit inventory | /units, /units/[id] | AT-PROP-106 | test_units | done |  |
+| FR-PROP-009 | Should | Photographs and documents | /properties/[id], /units/[id] | AT-PROP-107 | test_documents_audit, test_units | done |  |
+| FR-PROP-010 | Must | Base price history | /units, /units/[id] | AT-PROP-03 | test_units | done |  |
+| FR-PROP-011 | Should | Inspection and maintenance history | /units/[id] | AT-PROP-108 | test_inspections | partial | Move-in inspections and status history are shown; maintenance starts in Phase 4. |
+| FR-PROP-012 | Should | Unit retirement | /units, /units/[id] | AT-PROP-109 | test_units | done |  |
+| FR-PROP-013 | Should | Unit import | /units, /units/[id] | AT-PROP-110 | test_units | done |  |
+| FR-AGR-001 | Must | Draft agreement | /agreements, /agreements/new | AT-AGR-101 | test_agreements | done |  |
+| FR-AGR-002 | Must | Agreement numbering | /agreements/[id] | AT-AGR-102 | test_agreements, test_concurrency | done |  |
+| FR-AGR-003 | Must | Multiple units and tenants | /agreements, /agreements/new | AT-AGR-04 | test_agreements | done |  |
+| FR-AGR-004 | Must | Commercial terms | /agreements/new | AT-AGR-103 | test_agreements | done | Utility arrangements are a text until utilities exist (Phase 4). |
+| FR-AGR-005 | Must | Availability validation | /agreements/new | AT-AGR-104 | test_agreements, test_concurrency | done | A draft holds no units; they are held from the submission (D-05, to be confirmed). |
+| FR-AGR-006 | Must | Approval workflow | /approvals | AT-AGR-105 | test_agreements | done | Goes to the General Manager or Owner: discount above the limit, deposit below the default, rent-free period, more than 36 months, flagged tenant. |
+| FR-AGR-007 | Must | Agreement document generation | /agreements/[id] | AT-AGR-106 | test_agreements | done | The built-in text is a sample; a lawyer has to check it (A-07, V-01). |
+| FR-AGR-008 | Must | Signing and acknowledgement | /agreements/[id] | AT-AGR-107 | test_agreements | done | Signed copy or acknowledgement. Whether an electronic signature is valid is open (V-08). |
+| FR-AGR-009 | Must | Activation | /agreements/funds | AT-AGR-03 | test_agreements | done | Until Phase 3, deposits and advance rent are recorded with a receipt number under Deposits and advance rent. The billing schedule is calculated from the terms; invoices follow in Phase 3. |
+| FR-AGR-010 | Must | Status control | /agreements, /agreements/new | AT-AGR-02 | test_agreements | done |  |
+| FR-AGR-011 | Must | Executed versions preserved | /agreements, /agreements/new | AT-AGR-01 | test_agreements | done |  |
+| FR-AGR-012 | Must | Amendment workflow | /agreements, /agreements/new | AT-AGR-01 | test_agreements | done |  |
+| FR-AGR-013 | Must | Cancellation before commencement | /agreements/[id] | AT-AGR-108 | test_agreements | partial | Cancellation with approval releases the units. Paying back received money starts in Phase 3. |
+| FR-AGR-014 | Must | Contract history | /agreements/[id] | AT-AGR-109 | test_agreements | partial | Versions, amendments, approvals and documents; renewals start in Phase 4. |
+| FR-AGR-015 | Must | End-of-term handling | /agreements | AT-AGR-110 | test_agreements | partial | Agreements that end are flagged; extension and month-to-month are amendments. Renewal and move-out start in Phase 4. |
 
 ### Phase 3
 
 | ID | Priority | Title | Page | SRS tests | Test file | Status | Note |
 |---|---|---|---|---|---|---|---|
-| FR-PRC-001 | Must | Billing frequencies |  | AT-PRC-101 |  | todo |  |
-| FR-PRC-002 | Must | Fixed rent |  | AT-PRC-102 |  | todo |  |
+| FR-PRC-001 | Must | Billing frequencies | /agreements/new | AT-PRC-101 | test_billing, test_agreements | partial | Daily, weekly, monthly, quarterly and annual; custom periods are not built. |
+| FR-PRC-002 | Must | Fixed rent | /agreements/new, /agreements/[id] | AT-PRC-102 | test_billing, test_agreements | done |  |
 | FR-PRC-003 | Could | Variable rent |  | AT-PRC-103 |  | todo |  |
-| FR-PRC-004 | Must | Rent increases and escalation |  | AT-PRC-01 |  | todo |  |
-| FR-PRC-005 | Must | Promotions, discounts and rent-free periods |  | AT-PRC-104 |  | todo |  |
-| FR-PRC-006 | Must | Proration |  | AT-PRC-105 |  | todo |  |
-| FR-PRC-007 | Must | Additional recurring charges |  | AT-PRC-106 |  | todo |  |
-| FR-PRC-008 | Must | Due dates and month-end |  | AT-PRC-02 |  | todo |  |
-| FR-PRC-009 | Must | Versioned schedules |  | AT-PRC-107 |  | todo |  |
+| FR-PRC-004 | Must | Rent increases and escalation | /agreements/new, /agreements/[id] | AT-PRC-01 | test_billing, test_agreements | done |  |
+| FR-PRC-005 | Must | Promotions, discounts and rent-free periods | /agreements/new, /agreements/[id] | AT-PRC-104 | test_billing, test_agreements | done |  |
+| FR-PRC-006 | Must | Proration | /agreements/new, /agreements/[id] | AT-PRC-105 | test_billing, test_agreements | done |  |
+| FR-PRC-007 | Must | Additional recurring charges | /agreements/new, /agreements/[id] | AT-PRC-106 | test_billing, test_agreements | done |  |
+| FR-PRC-008 | Must | Due dates and month-end | /agreements/new, /agreements/[id] | AT-PRC-02 | test_billing, test_agreements | done |  |
+| FR-PRC-009 | Must | Versioned schedules | /agreements/new, /agreements/[id] | AT-PRC-107 | test_billing, test_agreements | done |  |
 | FR-PRC-010 | Must | No silent rewriting of issued invoices |  | AT-PRC-03 |  | todo |  |
 | FR-PRC-011 | Must | Retroactive adjustments |  | AT-PRC-03 |  | todo |  |
-| FR-PRC-012 | Should | Schedule preview |  | AT-PRC-108 |  | todo |  |
+| FR-PRC-012 | Should | Schedule preview | /agreements/new, /agreements/[id] | AT-PRC-108 | test_billing, test_agreements | done |  |
 | FR-BILL-001 | Must | Recurring invoice generation |  | AT-BILL-01 |  | todo |  |
 | FR-BILL-002 | Must | Batch preview and validation |  | AT-BILL-02 |  | todo |  |
 | FR-BILL-003 | Must | Duplicate prevention |  | AT-BILL-01 |  | todo |  |
@@ -208,15 +214,15 @@ The modules belong to the phases as in SRS chapter 23; an item of a later phase 
 | FR-MNT-010 | Must | Cost linkage |  | AT-MNT-02 |  | todo |  |
 | FR-MNT-011 | Could | Preventive maintenance |  | AT-MNT-108 |  | todo |  |
 | FR-MNT-012 | Should | Maintenance history |  | AT-MNT-109 |  | todo |  |
-| FR-INS-001 | Must | Move-in checklist |  | AT-INS-101 |  | todo |  |
-| FR-INS-002 | Must | Tenant acknowledgement |  | AT-INS-102 |  | todo |  |
-| FR-INS-003 | Must | Key handover records |  | AT-INS-103 |  | todo |  |
-| FR-INS-004 | Should | Inspection scheduling |  | AT-INS-104 |  | todo |  |
-| FR-INS-005 | Must | Condition and damage recording |  | AT-INS-105 |  | todo |  |
+| FR-INS-001 | Must | Move-in checklist | /inspections | AT-INS-101 | test_inspections | done | Move-in; the move-out part follows in Phase 4. |
+| FR-INS-002 | Must | Tenant acknowledgement | /inspections/[id] | AT-INS-102 | test_inspections | partial | Move-in only; move-out in Phase 4. |
+| FR-INS-003 | Must | Key handover records | /inspections/[id] | AT-INS-103 | test_inspections | partial | Keys issued; returned keys in Phase 4. |
+| FR-INS-004 | Should | Inspection scheduling | /inspections | AT-INS-104 | test_inspections | partial | In-app notice to the inspector and an e-mail to the tenant when an address is known; not tested with a real mail server. |
+| FR-INS-005 | Must | Condition and damage recording | /inspections/[id] | AT-INS-105 | test_inspections | partial | Condition, notes and photos; the comparison at move-out follows in Phase 4. |
 | FR-INS-006 | Must | Final readings and charges |  | AT-INS-02 |  | todo |  |
 | FR-INS-007 | Must | Final settlement |  | AT-INS-02 |  | todo |  |
 | FR-INS-008 | Must | Unit availability control |  | AT-INS-01 |  | todo |  |
-| FR-INS-009 | Must | Preserved records |  | AT-INS-106 |  | todo |  |
+| FR-INS-009 | Must | Preserved records | /inspections | AT-INS-106 | test_inspections | done | Move-in; the move-out part follows in Phase 4. |
 | FR-INS-010 | Must | Approval of damage deductions |  | AT-INS-107 |  | todo |  |
 | FR-REN-001 | Must | Expiry alerts |  | AT-REN-101 |  | todo |  |
 | FR-REN-002 | Must | Renewal offers and rent adjustment proposals |  | AT-REN-102 |  | todo |  |
@@ -234,7 +240,7 @@ The modules belong to the phases as in SRS chapter 23; an item of a later phase 
 
 | ID | Priority | Title | Page | SRS tests | Test file | Status | Note |
 |---|---|---|---|---|---|---|---|
-| FR-DSH-001 | Should | Management dashboard | / | AT-DSH-01 | test_foundation | partial | Phase 1 figures only: properties, tenants, approvals, users. |
+| FR-DSH-001 | Should | Management dashboard | / | AT-DSH-01 | test_foundation | partial | Properties, units, occupancy, agreements, move-ins, tenants, approvals. Money figures follow. |
 | FR-DSH-002 | Should | Property Manager dashboard |  | AT-DSH-101 |  | todo |  |
 | FR-DSH-003 | Should | Cashier dashboard |  | AT-DSH-102 |  | todo |  |
 | FR-DSH-004 | Must | Defined metric sources |  | AT-DSH-01 |  | todo |  |

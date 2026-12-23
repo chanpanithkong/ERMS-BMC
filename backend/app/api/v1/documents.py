@@ -1,5 +1,4 @@
 """Document management (FR-DOC-001..009). Files are encrypted, private, and served only through 5-minute signed links."""
-import hashlib
 import re
 import uuid
 from datetime import date, timedelta
@@ -11,26 +10,31 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.agreements import scoped_agreement
+from app.api.v1.inspections import scoped_inspection
 from app.api.v1.org import scoped_company
 from app.api.v1.properties import scoped_property
 from app.api.v1.tenants import scoped_tenant
+from app.api.v1.units import scoped_unit
 from app.core import context
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import CurrentUser, load_current_user, require_permission
 from app.core.exceptions import AppException, conflict, not_found, unauthorized, unprocessable
-from app.core.security import create_download_token, decode_token, decrypt_bytes, encrypt_bytes
+from app.core.security import create_download_token, decode_token, decrypt_bytes
 from app.models.auth import User
 from app.models.base import as_utc, utc_now
 from app.models.document import Attachment, DocumentAccessLog, DocumentCategory, DocumentVersion
 from app.schemas.common import Code, StrictModel, ok
 from app.services.common import apply_changes, audit, get_system_settings, row
+from app.services.document_service import add_version, locked_reason
 from app.services.file_check import check_type, scan
-from app.services.storage_service import load_object, store_object
+from app.services.storage_service import load_object
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
-EntityType = Literal["COMPANY", "PROPERTY", "TENANT"]  # later modules add theirs here and in _check_entity
-ENTITY_MODULE = {"COMPANY": "org", "PROPERTY": "properties", "TENANT": "tenants"}
+EntityType = Literal["COMPANY", "PROPERTY", "TENANT", "UNIT", "AGREEMENT", "INSPECTION"]  # later modules add theirs here and in SCOPED
+ENTITY_MODULE = {"COMPANY": "org", "PROPERTY": "properties", "TENANT": "tenants", "UNIT": "units", "AGREEMENT": "agreements", "INSPECTION": "inspections"}
+SCOPED = {"COMPANY": scoped_company, "PROPERTY": scoped_property, "TENANT": scoped_tenant, "UNIT": scoped_unit, "AGREEMENT": scoped_agreement, "INSPECTION": scoped_inspection}
 LEVEL = {"INTERNAL": 0, "CONFIDENTIAL": 1, "RESTRICTED": 2}
 
 
@@ -55,7 +59,14 @@ class HoldBody(StrictModel):
 async def _check_entity(db: AsyncSession, cu: CurrentUser, entity_type: str, entity_id: uuid.UUID) -> None:
     if not cu.has_permission(ENTITY_MODULE[entity_type], "view"):
         raise not_found("Document")
-    await {"COMPANY": scoped_company, "PROPERTY": scoped_property, "TENANT": scoped_tenant}[entity_type](db, cu, entity_id)
+    await SCOPED[entity_type](db, cu, entity_id)
+
+
+async def _check_open(db: AsyncSession, entity_type: str, entity_id: uuid.UUID, attachment_id: Optional[uuid.UUID] = None) -> None:
+    """BR-AGR-001, BR-INS-002: files of executed agreements and completed inspections stay as they are."""
+    reason = await locked_reason(db, entity_type, entity_id, attachment_id)
+    if reason:
+        raise conflict("DOCUMENT_LOCKED", reason, "ឯកសារនេះត្រូវបានចាក់សោ មិនអាចកែប្រែបានទេ")
 
 
 def _may_see(cu: CurrentUser, entity_type: str, classification: str) -> bool:
@@ -100,16 +111,6 @@ async def _read_upload(db: AsyncSession, file: UploadFile) -> tuple[str, str, by
     name = re.sub(r"[\x00-\x1f\\/:*?\"<>|]", "_", (file.filename or "file").strip())[-200:]
     content_type = check_type(name, data)
     return name, content_type, data, await scan(data)
-
-
-async def _add_version(db: AsyncSession, cu: CurrentUser, a: Attachment, upload: tuple[str, str, bytes, str]) -> DocumentVersion:
-    name, content_type, data, scan_status = upload
-    key = f"{a.entity_type.lower()}/{a.id}/{uuid.uuid4().hex}"
-    backend = await store_object(key, encrypt_bytes(data), "application/octet-stream")
-    v = DocumentVersion(attachment_id=a.id, version_no=a.current_version, file_name=name, content_type=content_type, size_bytes=len(data),
-                        sha256=hashlib.sha256(data).hexdigest(), scan_status=scan_status, storage_backend=backend, object_key=key, uploaded_by=cu.id)
-    db.add(v)
-    return v
 
 
 def _public(v: DocumentVersion, names: Dict[Any, str]) -> Dict[str, Any]:
@@ -158,6 +159,7 @@ async def upload_document(
     cu: CurrentUser = Depends(require_permission("documents", "create")), db: AsyncSession = Depends(get_db),
 ):
     await _check_entity(db, cu, entity_type, entity_id)
+    await _check_open(db, entity_type, entity_id)
     cat = await db.get(DocumentCategory, category_id)
     if cat is None or not cat.is_active:
         raise unprocessable("INVALID_CATEGORY", "Choose an active document category")
@@ -170,7 +172,7 @@ async def upload_document(
                    document_date=document_date, expiry_date=expiry_date, created_by=cu.id)
     db.add(a)
     await db.flush()
-    v = await _add_version(db, cu, a, upload)
+    v = await add_version(db, a, upload, cu.id)
     _log(db, cu, a, "UPLOAD", 1)
     await audit(db, cu, f"{entity_type.lower()}.document_uploaded", "Attachment", a.id,
                 new={"entity_id": entity_id, "category": cat.code, "classification": level, "file_name": v.file_name, "sha256": v.sha256})
@@ -180,11 +182,12 @@ async def upload_document(
 
 @router.post("/{attachment_id}/versions", status_code=201)
 async def replace_document(attachment_id: uuid.UUID, file: UploadFile = File(...), cu: CurrentUser = Depends(require_permission("documents", "update")), db: AsyncSession = Depends(get_db)):
-    await _document(db, cu, attachment_id, "update")
+    found = await _document(db, cu, attachment_id, "update")
+    await _check_open(db, found.entity_type, found.entity_id, found.id)
     upload = await _read_upload(db, file)
     a = (await db.execute(select(Attachment).where(Attachment.id == attachment_id).with_for_update().execution_options(populate_existing=True))).scalar_one()
     a.current_version += 1
-    v = await _add_version(db, cu, a, upload)
+    v = await add_version(db, a, upload, cu.id)
     _log(db, cu, a, "REPLACE", v.version_no)
     await audit(db, cu, "document.replaced", "Attachment", a.id, new={"version": v.version_no, "file_name": v.file_name, "sha256": v.sha256})
     await db.commit()
@@ -240,6 +243,7 @@ async def set_legal_hold(attachment_id: uuid.UUID, payload: HoldBody, cu: Curren
 async def delete_document(attachment_id: uuid.UUID, payload: DeleteBody, cu: CurrentUser = Depends(require_permission("documents", "delete")), db: AsyncSession = Depends(get_db)):
     """Soft delete: hidden from everyone, file kept until disposal under the retention policy."""
     a = await _document(db, cu, attachment_id, "delete")
+    await _check_open(db, a.entity_type, a.entity_id, a.id)
     if a.legal_hold:
         raise conflict("LEGAL_HOLD", "The document is under legal hold and cannot be deleted", "ឯកសារនេះស្ថិតក្រោមការរក្សាទុកតាមផ្លូវច្បាប់")
     a.deleted_at, a.deleted_by, a.delete_reason = utc_now(), cu.id, payload.reason

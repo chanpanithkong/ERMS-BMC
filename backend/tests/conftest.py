@@ -127,3 +127,60 @@ async def new_user(username: str, roles: list[str], scopes: list[dict], password
 
 async def property_id(user: As, prop_code: str) -> str:
     return next(p["id"] for p in await user.get("/properties?page_size=200") if p["code"] == prop_code)
+
+
+# ------------------------------------------------------------------ Phase 2 helpers
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + b"\x00" * 60
+
+
+async def make_unit(code_: str, prop: str = "P1", price: str = "600", kind: str = "APARTMENT", deposit: str = "600", available: bool = True, **extra) -> str:
+    """A new unit, so tests do not depend on each other's agreements."""
+    gm = await As.user("gm")
+    types = {t["code"]: t["id"] for t in await gm.get("/unit-types")}
+    attributes = {"APARTMENT": {"bedrooms": 2, "bathrooms": 1}, "SHOP": {"frontage": 5}, "WAREHOUSE": {"ceiling_height": 8}}.get(kind, {})
+    r = await gm.post("/units", {"property_id": await property_id(gm, prop), "unit_type_id": types[kind], "code": code_, "size": "50", "base_price": price, "default_deposit": deposit, "attributes": attributes, **extra}, 201)
+    uid = r.json()["data"]["id"]
+    if available:
+        await gm.post(f"/units/{uid}/status", {"to_status": "AVAILABLE", "reason": "Ready to let"}, 200)
+    return uid
+
+
+async def tenant_ids(user: As) -> dict:
+    return {t["tenant_code"]: t["id"] for t in await user.get("/tenants?page_size=200")}
+
+
+async def draft_body(user: As, units: dict[str, str], start, end=None, prop: str = "P1", kind: str = "FIXED_TERM", tenant: str = "T-00001", **extra) -> dict:
+    """units: {unit id: monthly rent}"""
+    terms = {"FIXED_TERM": {"renewal_terms": "By written agreement"}, "COMMERCIAL": {"escalation_terms": "None", "service_charges": "Included", "tax_treatment": "To be verified"}}.get(kind, {})
+    return {"property_id": await property_id(user, prop), "agreement_type": kind, "parties": [{"tenant_id": (await tenant_ids(user))[tenant], "role": "PRIMARY"}],
+            "units": [{"unit_id": u} for u in units], "start_date": str(start), "end_date": str(end) if end else None, "deposit_required": "600", "terms": terms,
+            "charges": [{"unit_id": u, "charge_code": "RENT", "amount": rent} for u, rent in units.items()], **extra}
+
+
+async def signed(body: dict, officer: str = "rentoff", approver: str = "gm") -> str:
+    """Draft, submit, approve, issue the document and record the signature. Returns the agreement id."""
+    off, boss = await As.user(officer), await As.user(approver)
+    aid = (await off.post("/agreements", body, 201)).json()["data"]["id"]
+    await off.post(f"/agreements/{aid}/submit", {}, 200)
+    r = await boss.post(f"/agreements/{aid}/approve", {"decision": "APPROVE"}, 200)
+    assert r.json()["data"]["status"] == "APPROVED", r.text
+    await off.post(f"/agreements/{aid}/document", {"language": "EN"}, 200)
+    from datetime import date
+    await off.post(f"/agreements/{aid}/sign", {"method": "ACKNOWLEDGEMENT", "signed_on": str(date.today()), "signatory": "Sok Pheakdey"}, 200)
+    return aid
+
+
+async def active(body: dict, officer: str = "rentoff", approver: str = "gm") -> str:
+    from datetime import date
+    aid = await signed(body, officer, approver)
+    acct = await As.user("accountant")
+    await acct.post(f"/agreements/{aid}/funds", {"kind": "DEPOSIT", "amount": body["deposit_required"], "received_on": str(date.today()), "reference": "TEST-1"}, 201)
+    a = await (await As.user("gm")).get(f"/agreements/{aid}")
+    assert a["status"] == "ACTIVE", (a["status"], a["activation_block"])
+    return aid
+
+
+async def upload(user: As, entity_type: str, entity_id: str, category: str, name: str, data: bytes, kind: str, expect: int = 201):
+    cats = {c["code"]: c["id"] for c in await user.get("/documents/categories")}
+    r = await user.req("POST", "/documents", expect, data={"entity_type": entity_type, "entity_id": entity_id, "category_id": cats[category], "title": name}, files={"file": (name, data, kind)})
+    return r.json()["data"]["id"] if expect == 201 else r

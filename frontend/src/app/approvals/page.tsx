@@ -48,7 +48,7 @@ export default function ApprovalsPage() {
           { label: "Type", cell: (r) => tr(r.request_type) },
           { label: "Amount", align: "right", cell: (r) => <span className="tabular-nums">{fmtNumber(r.amount, 2)}</span> },
           { label: "Requested by", cell: (r) => <div>{r.requested_by_name}<div className="text-xs text-muted-foreground tabular-nums">{fmtDateTime(r.created_at)}</div></div> },
-          { label: "Status", cell: (r) => <div><StatusBadge status={r.status} />{r.status === "PENDING" && <div className="mt-1 text-xs text-muted-foreground">{tr("Waiting for")}: {r.approver_roles.join(", ")}</div>}</div> },
+          { label: "Status", cell: (r) => <div><StatusBadge status={r.status} />{r.status === "PENDING" && <div className="mt-1 text-xs text-muted-foreground">{tr("Waiting for")}: {r.approver_roles.map((x) => tr(x)).join(", ")}</div>}</div> },
           { label: "Actions", align: "right", cell: (r) => r.can_decide && (
             <div className="flex justify-end gap-1">
               <Button size="sm" onClick={() => decide(r, true)}><Check className="size-3.5" /> {tr("Approve")}</Button>

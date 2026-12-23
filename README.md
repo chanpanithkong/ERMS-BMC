@@ -1,6 +1,6 @@
 # Rental Management System (ERMS)
 
-Built from `docs/Rental_Management_System_SRS.docx` (RMS-RENT-SRS-001). **Phase 1 (Foundation) is built**; see
+Built from `docs/Rental_Management_System_SRS.docx` (RMS-RENT-SRS-001). **Phase 1 (Foundation) and Phase 2 (Units and Rental Agreements) are built**; see
 [docs/BUILD_PLAN.md](docs/BUILD_PLAN.md) for the phases and [docs/TRACEABILITY.md](docs/TRACEABILITY.md) for each requirement.
 
 | Part | Technology |
@@ -41,6 +41,17 @@ Password for all: `Rental@Demo2026`
 
 The demo exchange rate (4,100) and approval limits are examples. No tax rate is preset.
 
+## From an empty unit to a tenant with the keys
+
+1. **Units** → New Unit (or Import), then *Release for letting*.
+2. **Agreements** → New Agreement: tenants, units, dates, charges, texts. *Submit for approval* holds the units.
+3. The Property Manager approves; discounts, waivers and long terms go to the General Manager or Owner.
+4. *Prepare the document* (English, Khmer or both), then *Record the signature*.
+5. **Deposits and advance rent** → record what the tenant paid. The agreement becomes active on its start date.
+6. **Move-in inspections** → condition, meters, keys, signature of the tenant. Then the unit is Occupied.
+
+A daily job starts and flags agreements; it runs inside the backend.
+
 ## Production
 
 1. In `.env`, change every `change_me` value and set:
@@ -79,6 +90,17 @@ docker compose exec pg_backup ls -l /backups
 docker compose exec pg_backup pg_restore --clean --if-exists -d erms_prod /backups/<file>.dump
 ```
 
+### Update
+
+Make a backup first. New tables are created when the new version starts:
+
+```bash
+docker compose up --build -d
+```
+
+If you manage the database with Alembic, use `alembic upgrade head` in the backend (once `alembic stamp 0001_baseline` for a
+database that was created by the application in Phase 1).
+
 ## Local development
 
 Backend (Windows; on macOS or Linux use `.venv/bin/`):
@@ -104,7 +126,7 @@ Messages (invitation and reset links) are written to `backend/outbox/`.
 ## Checks
 
 ```bash
-cd backend && .venv\Scripts\python -m pytest -q      # SQLite; two tests need PostgreSQL
+cd backend && .venv\Scripts\python -m pytest -q      # SQLite; three tests need PostgreSQL
 cd frontend && npx tsc --noEmit
 cd frontend && node scripts/check-i18n.mjs           # texts without a Khmer translation
 cd frontend && npx next build

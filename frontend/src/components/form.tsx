@@ -15,7 +15,7 @@ export function Notice({ tone = "danger", children }: { tone?: "danger" | "succe
 }
 
 export function StatusBadge({ status }: { status: string }) {
-  const tone = { ACTIVE: "emerald", APPROVED: "emerald", CLEAN: "emerald", RESOLVED: "emerald", PROSPECT: "blue", INVITED: "blue", CONFIDENTIAL: "blue", PENDING: "amber", OPEN: "amber", DRAFT: "amber", ROUTED: "amber", NOT_SCANNED: "amber", FLAGGED: "rose", REJECTED: "rose", RESTRICTED: "rose", DENIED: "rose" } as const;
+  const tone = { AVAILABLE: "emerald", COMPLETED: "emerald", EXECUTED: "emerald", GOOD: "emerald", OCCUPIED: "blue", RESERVED: "blue", SCHEDULED: "blue", IN_PROGRESS: "blue", PENDING_APPROVAL: "amber", AWAITING_SIGNATURE: "amber", UNDER_MAINTENANCE: "amber", FAIR: "amber", DAMAGED: "rose", MISSING: "rose", CANCELLED: "rose", ACTIVE: "emerald", APPROVED: "emerald", CLEAN: "emerald", RESOLVED: "emerald", PROSPECT: "blue", INVITED: "blue", CONFIDENTIAL: "blue", PENDING: "amber", OPEN: "amber", DRAFT: "amber", ROUTED: "amber", NOT_SCANNED: "amber", FLAGGED: "rose", REJECTED: "rose", RESTRICTED: "rose", DENIED: "rose" } as const;
   const { ts } = useAuth();
   return <Badge dot tone={tone[status as keyof typeof tone] ?? "slate"}><span>{ts(status)}</span></Badge>;
 }
@@ -144,11 +144,12 @@ export function DataTable<T extends { id?: string }>({ columns, rows, server, on
 }
 
 // ------------------------------------------------------------------ form dialog
+export interface Option { value: string; label: string }
 export interface Field {
   key: string;
   label: string;
   type?: "text" | "email" | "password" | "number" | "date" | "select" | "textarea" | "checkbox" | "address" | "file" | "list";
-  options?: { value: string; label: string }[];
+  options?: Option[] | ((v: Values) => Option[]);
   required?: boolean;
   placeholder?: string;
   hint?: string;
@@ -184,13 +185,13 @@ function AddressInput({ value, onChange }: { value?: Address; onChange: (a: Addr
   );
 }
 
-export function FieldInput({ f, value, onChange }: { f: Field; value: Values[string]; onChange: (v: unknown) => void }) {
+export function FieldInput({ f, value, onChange, values = {} }: { f: Field; value: Values[string]; onChange: (v: unknown) => void; values?: Values }) {
   const { tr } = useAuth();
   if (f.type === "select") {
     return (
       <Select aria-label={tr(f.label)} value={value ?? ""} disabled={f.disabled} required={f.required} onChange={(e) => onChange(e.target.value)}>
         {(!f.required || !value) && <option value="">{f.required ? "Select..." : "—"}</option>}
-        {f.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        {(typeof f.options === "function" ? f.options(values) : f.options)?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </Select>
     );
   }
@@ -274,7 +275,7 @@ function FormBody({ fields, initial, onSubmit, onClose, submitLabel, danger, not
           return (
             <div key={f.key} className={cn(label, wide && "sm:col-span-2")}>
               <span>{tr(f.label)}{f.required && <span className="text-danger"> *</span>}</span>
-              <FieldInput f={f} value={values[f.key]} onChange={(v) => set(f.key, v)} />
+              <FieldInput f={f} values={values} value={values[f.key]} onChange={(v) => set(f.key, v)} />
               {f.hint && <span className="mt-1 block font-normal">{tr(f.hint)}</span>}
               {issue && <span className="mt-1 block text-danger">{lang === "km" && issue.message_km ? issue.message_km : issue.message_en}</span>}
             </div>

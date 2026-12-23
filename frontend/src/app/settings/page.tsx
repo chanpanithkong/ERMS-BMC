@@ -204,6 +204,50 @@ function TermsTab({ companyId }: { companyId: string }) {
   );
 }
 
+function UnitListsTab() {
+  const { pick, tr, can } = useAuth();
+  const types = useData<Row[]>("/unit-types");
+  const checklist = useData<Row[]>("/inspections/checklists");
+  const [dialog, open] = useDialog();
+  const edit = can("settings", "update");
+  const typeOptions = (types.data ?? []).map((t) => ({ value: t.id, label: pick(t.name_en, t.name_km) }));
+  const attributes = (types.data ?? []).flatMap((t) => (t.attributes as Row[]).map((a) => ({ ...a, type: t }) as unknown as Row));
+  const keep = (r: Row | undefined, keys: string[]) => (r ? Object.fromEntries(keys.map((k) => [k, r[k]])) : undefined);
+  const saveAttribute = (a?: Row) => open({
+    title: a ? "Edit attribute" : "New attribute", initial: a ? { ...a, unit_type_id: a.type.id } : { data_type: "TEXT", sort_order: "0", is_active: true },
+    fields: [{ key: "unit_type_id", label: "Unit type", type: "select", required: true, options: typeOptions, disabled: Boolean(a) }, { key: "key", label: "Key", required: true, disabled: Boolean(a), hint: "Small letters and _, for example max_occupancy" }, ...NAMES,
+      { key: "data_type", label: "Kind of value", type: "select", required: true, options: opts("TEXT", "NUMBER", "BOOLEAN", "CHOICE") }, { key: "options", label: "Choices", type: "list", hint: "Separate with commas", when: (v) => v.data_type === "CHOICE" }, { key: "unit_label", label: "Measured in", when: (v) => v.data_type === "NUMBER" },
+      { key: "min_value", label: "Smallest value", type: "number", when: (v) => v.data_type === "NUMBER" }, { key: "max_value", label: "Largest value", type: "number", when: (v) => v.data_type === "NUMBER" }, { key: "sort_order", label: "Order", type: "number", required: true }, { key: "required", label: "Needed before a unit can be let", type: "checkbox" }, ACTIVE],
+    onSubmit: async ({ unit_type_id, ...v }) => { await apiSend("PUT", `/unit-types/${a ? a.type.id : unit_type_id}/attributes`, { ...v, ...(a ? { key: a.key } : {}) }); types.reload(); },
+  });
+  const CHECK = ["unit_type_id", "area_en", "area_km", "name_en", "name_km", "sort_order", "required", "is_active"];
+  const saveCheck = (c?: Row) => open({
+    title: c ? "Edit checklist item" : "New checklist item", initial: keep(c, CHECK) ?? { required: true, sort_order: "0", is_active: true }, note: "Items of a unit type replace the general list for that type.",
+    fields: [{ key: "unit_type_id", label: "Unit type", type: "select", options: typeOptions, hint: "Empty: for all types without their own list" }, { key: "sort_order", label: "Order", type: "number", required: true }, { key: "area_en", label: "Area (EN)", required: true }, { key: "area_km", label: "Area (KM)" }, ...NAMES, { key: "required", label: "Required", type: "checkbox" }, ACTIVE],
+    onSubmit: async (v) => { await apiSend(c ? "PUT" : "POST", `/inspections/checklists${c ? `/${c.id}` : ""}`, v); checklist.reload(); },
+  });
+  const pencil = (onClick: () => void) => edit && <Button size="sm" variant="outline" tooltip={tr("Edit")} onClick={onClick}><Pencil className="size-3.5" /></Button>;
+  return (
+    <div className="space-y-4">
+      {dialog}
+      <Catalogue title="Unit types" path="/unit-types" module="settings" description="A capacity above 1 lets several agreements share the unit, for example beds in a room." initial={{ capacity: "1" }} refresh={types.reload}
+        fields={[CODE, ...NAMES, { key: "capacity", label: "Tenants at the same time", type: "number", required: true }, ACTIVE]} columns={[{ label: "Name", cell: (r) => pick(r.name_en, r.name_km) }, { label: "Tenants at the same time", cell: (r) => r.capacity }]} />
+      <Section title="Attributes of unit types" actions={edit && <Button size="sm" onClick={() => saveAttribute()}><Plus className="size-3.5" /> {tr("Add")}</Button>}>
+        <DataTable<Row> rows={types.data && attributes} columns={[
+          { label: "Unit type", cell: (a) => pick(a.type.name_en, a.type.name_km) }, { label: "Name", cell: (a) => pick(a.name_en, a.name_km) }, { label: "Kind of value", cell: (a) => tr(a.data_type) }, { label: "Needed", cell: (a) => tr(a.required ? "Yes" : "No") },
+          { label: "Status", cell: (a) => <StatusBadge status={a.is_active ? "ACTIVE" : "INACTIVE"} /> }, { label: "Actions", align: "right", cell: (a) => pencil(() => saveAttribute(a)) },
+        ]} />
+      </Section>
+      <Section title="Move-in checklist" actions={edit && <Button size="sm" onClick={() => saveCheck()}><Plus className="size-3.5" /> {tr("Add")}</Button>}>
+        <DataTable<Row> rows={checklist.data} columns={[
+          { label: "Unit type", cell: (c) => (c.unit_type_id ? pick(c.type_name_en, c.type_name_km) : tr("All types")) }, { label: "Area", cell: (c) => pick(c.area_en, c.area_km) }, { label: "Name", cell: (c) => pick(c.name_en, c.name_km) }, { label: "Required", cell: (c) => tr(c.required ? "Yes" : "No") },
+          { label: "Status", cell: (c) => <StatusBadge status={c.is_active ? "ACTIVE" : "INACTIVE"} /> }, { label: "Actions", align: "right", cell: (c) => pencil(() => saveCheck(c)) },
+        ]} />
+      </Section>
+    </div>
+  );
+}
+
 function ListsTab() {
   const { pick, tr } = useAuth();
   return (
@@ -287,7 +331,7 @@ export default function SettingsPage() {
   const all = can("settings");
   const tabs = [
     { key: "company", label: "Company and branches" }, { key: "money", label: "Currencies and rates" }, { key: "tax", label: "Tax and fee codes" },
-    ...(all ? [{ key: "numbering", label: "Numbering" }, { key: "templates", label: "Templates" }, { key: "terms", label: "Rental terms" }, { key: "lists", label: "Lists" }, { key: "general", label: "General" }] : []),
+    ...(all ? [{ key: "numbering", label: "Numbering" }, { key: "templates", label: "Templates" }, { key: "terms", label: "Rental terms" }, { key: "units", label: "Units and move-in" }, { key: "lists", label: "Lists" }, { key: "general", label: "General" }] : []),
   ];
   return (
     <div className="space-y-5">
@@ -308,6 +352,7 @@ export default function SettingsPage() {
         {tab === "templates" && <TemplatesTab companyId={company.id} />}
         {tab === "terms" && <TermsTab companyId={company.id} />}
       </div>}
+      {tab === "units" && <UnitListsTab />}
       {tab === "lists" && <ListsTab />}
       {tab === "general" && <GeneralTab />}
     </div>

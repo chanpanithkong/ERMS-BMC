@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from app.api.v1 import approvals, audit, auth, dashboard, documents, notifications, org, properties, tenants, users
+from app.api.v1 import agreements, approvals, audit, auth, dashboard, documents, inspections, notifications, org, properties, tenants, units, users
 # __MODULE_ROUTER_IMPORTS__
 from app.core import context
 from app.core.config import get_settings
@@ -113,6 +113,8 @@ async def app_exception_handler(request: Request, exc: AppException):
 async def integrity_exception_handler(request: Request, exc: IntegrityError):
     """Two requests raced past the same check; the database constraint decided."""
     logger.warning("Integrity error on %s: %s", context.endpoint.get(), type(exc.orig).__name__)
+    if "ex_unit_overlap" in str(exc.orig):  # BR-AGR-002, the last line of defence on PostgreSQL
+        return _envelope(conflict("UNIT_NOT_AVAILABLE", "Another agreement has just taken this unit for these dates", "កិច្ចសន្យាផ្សេងទើបតែយកបន្ទប់នេះសម្រាប់កាលបរិច្ឆេទទាំងនេះ"))
     return _envelope(conflict("CONFLICT", "The record conflicts with existing data. Reload and try again.", "ទិន្នន័យប៉ះទង្គិចគ្នា សូមផ្ទុកឡើងវិញ"))
 
 
@@ -125,7 +127,7 @@ async def unexpected_exception_handler(request: Request, exc: Exception):
 # Fields that exist on records but are set by the system or by action endpoints (SRS 17.1).
 SYSTEM_FIELDS = {
     "id", "status", "row_version", "created_at", "updated_at", "created_by", "code", "company_id", "branch_id", "tenant_code",
-    "tenant_type", "classification", "version", "legal_hold", "seq", "mfa_enabled",
+    "tenant_type", "classification", "version", "legal_hold", "seq", "mfa_enabled", "agreement_no", "base_price", "currency", "property_id", "unit_type_id",
 }
 
 
@@ -163,7 +165,10 @@ api_routers = [
     notifications.router,
     org.router,
     properties.router,
+    units.router,
     tenants.router,
+    agreements.router,
+    inspections.router,
     documents.router,
     # __MODULE_ROUTERS__
 ]

@@ -17,12 +17,20 @@ export function getCurrentLang(): Lang {
 }
 
 // Codes from the API that need more than "Sentence case" in English.
-const CODE_EN: Record<string, string> = { DAYS_30: "30-day month", CO_TENANT: "Co-tenant", INVALID_CREDS: "Wrong username or password", INVALID_MFA: "Wrong code" };
+const CODE_EN: Record<string, string> = {
+  OWNER: "Business Owner", GM: "General Manager", PROPMGR: "Property Manager", RENTOFF: "Rental Officer", ACCT: "Accountant",
+  DAYS_30: "30-day month", CO_TENANT: "Co-tenant", INVALID_CREDS: "Wrong username or password", INVALID_MFA: "Wrong code",
+  FIXED_TERM: "Fixed-term", MONTH_TO_MONTH: "Month-to-month", SHORT_TERM: "Short-term", RENT_FREE: "Rent-free", MOVE_IN: "Move-in", BOOLEAN: "Yes or no", CHARGE: "Amount of a charge", END_CHARGE: "End a charge", TO_MONTH_TO_MONTH: "Change to month-to-month",
+  ANNIVERSARY: "From the start day", CALENDAR: "Calendar months", PRIMARY_TENANT: "Primary tenant", DEPOSIT_REQUIRED: "Deposit, or the reason for none", RENEWAL_TERMS: "Renewal text", ESCALATION_TERMS: "Rent increase text", SERVICE_CHARGES: "Service charge text", TAX_TREATMENT: "Tax text",
+  DEPOSIT_BELOW_DEFAULT: "Deposit below the default", RENT_FREE_PERIOD: "Rent-free period", LONG_TERM: "Longer than 36 months", TENANT_FLAGGED: "Flagged tenant", EXPIRING: "Ends soon", END_REACHED: "End date passed",
+  ACTIVATION_BLOCKED_START_DATE: "Start date not reached", ACTIVATION_BLOCKED_DEPOSIT: "Deposit not received", ACTIVATION_BLOCKED_ADVANCE: "Advance rent not received", AGREEMENT_WAIVER: "Start without payment", AGREEMENT_AMENDMENT: "Amendment", AGREEMENT_CANCEL: "Cancellation", UNIT_PRICE: "Base price", UNIT_RETIRE: "Retire unit",
+};
 
 /** NATIONAL_ID -> National id. Only for codes the Khmer file knows, so other capitals stay as typed. */
 function codeInEnglish(code: string): string {
+  if (CODE_EN[code]) return CODE_EN[code];
   if (!/^[A-Z][A-Z0-9_]{3,}$/.test(code) || !(code in KM)) return code;
-  return CODE_EN[code] ?? code.charAt(0) + code.slice(1).toLowerCase().replaceAll("_", " ");
+  return code.charAt(0) + code.slice(1).toLowerCase().replaceAll("_", " ");
 }
 
 export function translate(

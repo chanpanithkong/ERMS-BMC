@@ -524,7 +524,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, loading, lang, setLang, settings, pick, branches, activeBranchId, setActiveBranchId, t, tr, can, logout } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
-  const [collapsed, setCollapsed] = useState(false);
+  const [narrow, setNarrow] = useState(false);
+  const [phone, setPhone] = useState(false); // on a phone the menu is a drawer over the page
+  const [drawer, setDrawer] = useState(false);
+  const collapsed = narrow && !phone;
   const [closedSections, setClosedSections] = useState<Record<string, boolean>>({});
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState("");
@@ -539,13 +542,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    setCollapsed(loadPref("app.sidebar") === "collapsed");
+    setNarrow(loadPref("app.sidebar") === "collapsed");
     try {
       setClosedSections(JSON.parse(loadPref("app.sections") || "{}"));
     } catch {
       // ignore
     }
   }, []);
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px)");
+    const sync = () => setPhone(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => setDrawer(false), [pathname, phone]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -573,11 +586,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  const toggleSidebar = () =>
-    setCollapsed((c) => {
-      savePref("app.sidebar", c ? "open" : "collapsed");
-      return !c;
-    });
+  const toggleSidebar = () => {
+    if (phone) return setDrawer((v) => !v);
+    savePref("app.sidebar", narrow ? "open" : "collapsed");
+    setNarrow(!narrow);
+  };
 
   const toggleSection = (key: string) =>
     setClosedSections((s) => {
@@ -589,7 +602,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const visibleGroups = navGroups
     .map((g) => ({
       ...g,
-      items: g.items.filter((it) => !user.mfa_setup_required && can(it.module, "view")),
+      items: g.items.filter((it) => !user.mfa_setup_required && can(it.module, it.action ?? "view")),
     }))
     .filter((g) => g.items.length > 0);
 
@@ -619,10 +632,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen bg-sidebar">
       {/* Left Sidebar (PSMS-BMS Style) */}
+      {drawer && <button type="button" aria-label={tr("Close")} className="no-print fixed inset-0 z-40 cursor-default bg-black/40 md:hidden" onClick={() => setDrawer(false)} />}
       <aside
         data-slot="sidebar"
         className={cn(
-          "no-print sticky top-0 flex h-screen shrink-0 flex-col text-sidebar-foreground transition-[width] duration-200",
+          "no-print top-0 h-dvh shrink-0 flex-col text-sidebar-foreground transition-[width] duration-200 max-md:fixed max-md:left-0 max-md:z-50 max-md:bg-sidebar max-md:shadow-xl md:sticky md:flex",
+          drawer ? "flex" : "max-md:hidden",
           collapsed ? "w-[4rem]" : "w-[17rem]"
         )}
       >
@@ -720,8 +735,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Floating Main App Canvas */}
-      <div className="flex min-w-0 flex-1 flex-col py-2 pr-2">
-        <div className="flex min-h-[calc(100vh-1rem)] flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background shadow-[0_1px_3px_0_rgb(0_0_0/0.05)]">
+      <div className="flex min-w-0 flex-1 flex-col py-2 pr-2 max-md:p-0">
+        <div className="flex min-h-[calc(100vh-1rem)] flex-1 flex-col overflow-clip rounded-xl border border-border bg-background shadow-[0_1px_3px_0_rgb(0_0_0/0.05)]">
           {/* Header with Pill Controls */}
           <header className="no-print sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background/90 px-3 backdrop-blur lg:px-4">
             <Tooltip content={collapsed ? tr("Expand sidebar") : tr("Collapse sidebar")} side="bottom">
@@ -881,6 +896,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       </div>
                     </div>
                     <div className="h-px bg-border" />
+                    <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-3 sm:hidden">
+                      <span className="text-[13px] text-muted-foreground khmer-safe">{tr("Language")}</span>
+                      <button type="button" onClick={() => setLang(lang === "en" ? "km" : "en")} className="h-9 cursor-pointer rounded-lg border border-input px-3 text-sm font-medium hover:bg-accent">{lang === "en" ? <span lang="km">ខ្មែរ</span> : "English"}</button>
+                    </div>
                     <DisplaySettings tr={tr} />
                     <div className="h-px bg-border" />
                     <div className="p-1.5 space-y-0.5">
@@ -907,7 +926,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </header>
 
-          <main className="scrollbar-thin flex-1 overflow-x-hidden px-4 py-6 lg:px-8">
+          <main className="scrollbar-thin flex-1 overflow-x-clip px-4 py-6 lg:px-8">
             <div key={activeBranchId || "all"} className="mx-auto w-full max-w-[1500px]">{children}</div>
           </main>
         </div>

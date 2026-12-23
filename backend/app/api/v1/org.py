@@ -440,6 +440,9 @@ PLACEHOLDERS = {
     "company_name", "company_address", "branch_name", "tenant_name", "tenant_code", "tenant_address", "property_name", "unit_code", "document_no",
     "date", "due_date", "period_start", "period_end", "start_date", "end_date", "rent_amount", "deposit_amount", "currency", "total", "total_khr",
     "exchange_rate", "lines", "notice_days", "signature_block",
+    # agreements
+    "agreement_type", "units", "co_tenants", "guarantors", "due_day", "grace_days", "advance_rent", "late_fee", "renewal_terms", "escalation_terms",
+    "utility_arrangements", "maintenance_responsibilities", "service_charges", "tax_treatment", "other_terms",
 }
 
 

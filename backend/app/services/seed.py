@@ -16,7 +16,9 @@ from app.models.base import utc_now
 from app.models.document import DocumentCategory
 from app.models.org import Branch, Company, Currency, ExchangeRate, FeeCode, RentalTermDefault
 from app.models.property import Building, Property, PropertyType
+from app.models.inspection import ChecklistTemplateItem
 from app.models.tenant import Tenant, TenantAddress, TenantContact, TenantIdentification, TenantRelationship
+from app.models.unit import RentableUnit, UnitAttributeDefinition, UnitAttributeValue, UnitBasePrice, UnitInventoryItem, UnitStatusHistory, UnitType
 from app.services.common import audit, get_system_settings
 from app.services.numbering import create_default_sequences, next_number
 from app.services.tenant_service import contact_key, name_key
@@ -64,6 +66,26 @@ DOCUMENT_CATEGORIES = [
     ("LOGO", "Company logo", "និមិត្តសញ្ញាក្រុមហ៊ុន", "INTERNAL"),
 ]
 
+# FR-PROP-004: (code, EN, KM, capacity, attributes)  attribute: (key, EN, KM, type, unit, required, options)
+UNIT_TYPES = [
+    ("APARTMENT", "Apartment", "ផ្ទះល្វែង", 1, [("bedrooms", "Bedrooms", "បន្ទប់គេង", "NUMBER", None, True, []), ("bathrooms", "Bathrooms", "បន្ទប់ទឹក", "NUMBER", None, True, []),
+                                               ("max_occupancy", "Maximum occupancy", "ចំនួនអ្នកស្នាក់អតិបរមា", "NUMBER", None, False, []), ("balcony", "Balcony", "យ៉រ", "BOOLEAN", None, False, [])]),
+    ("ROOM", "Room", "បន្ទប់", 1, [("max_occupancy", "Maximum occupancy", "ចំនួនអ្នកស្នាក់អតិបរមា", "NUMBER", None, True, []), ("private_bathroom", "Private bathroom", "បន្ទប់ទឹកផ្ទាល់ខ្លួន", "BOOLEAN", None, False, [])]),
+    ("DORMITORY", "Shared room (beds)", "បន្ទប់រួម (គ្រែ)", 4, [("room_for", "Room for", "សម្រាប់", "CHOICE", None, False, ["Men", "Women", "Mixed"])]),
+    ("OFFICE", "Office", "ការិយាល័យ", 1, [("workstations", "Workstations", "កន្លែងធ្វើការ", "NUMBER", None, False, []), ("meeting_rooms", "Meeting rooms", "បន្ទប់ប្រជុំ", "NUMBER", None, False, [])]),
+    ("SHOP", "Shop", "ហាង", 1, [("frontage", "Frontage", "ទទឹងមុខហាង", "NUMBER", "m", True, [])]),
+    ("WAREHOUSE", "Warehouse", "ឃ្លាំង", 1, [("ceiling_height", "Ceiling height", "កម្ពស់ពិដាន", "NUMBER", "m", True, []), ("loading_bays", "Loading bays", "ច្រកផ្ទុកទំនិញ", "NUMBER", None, False, [])]),
+    ("PARKING", "Parking space", "ចំណតយានយន្ត", 1, []),
+]
+
+# The default move-in checklist: (area EN, area KM, item EN, item KM, required)
+CHECKLIST = [
+    ("Entrance", "ច្រកចូល", "Door and lock", "ទ្វារ និងសោ", True), ("General", "ទូទៅ", "Walls and paint", "ជញ្ជាំង និងថ្នាំលាប", True), ("General", "ទូទៅ", "Floor", "កម្រាលឥដ្ឋ", True),
+    ("General", "ទូទៅ", "Ceiling", "ពិដាន", True), ("General", "ទូទៅ", "Windows", "បង្អួច", True), ("General", "ទូទៅ", "Lights and sockets", "ភ្លើង និងព្រីភ្លើង", True),
+    ("General", "ទូទៅ", "Air conditioner", "ម៉ាស៊ីនត្រជាក់", False), ("Bathroom", "បន្ទប់ទឹក", "Taps, toilet and drains", "ក្បាលរ៉ូប៊ីណេ បង្គន់ និងលូ", True), ("Kitchen", "ផ្ទះបាយ", "Sink and cupboards", "ឡាបូ និងទូ", False),
+    ("Safety", "សុវត្ថិភាព", "Fire extinguisher and exits", "បំពង់ពន្លត់អគ្គិភ័យ និងច្រកចេញ", False),
+]
+
 
 async def sync_roles_and_permissions(db: AsyncSession) -> dict[str, Role]:
     roles: dict[str, Role] = {r.code: r for r in (await db.execute(select(Role))).scalars().all()}
@@ -94,6 +116,15 @@ async def seed_reference_data(db: AsyncSession) -> None:
         db.add(PropertyType(code=code, name_en=en, name_km=km))
     for code, en, km, level in await missing(DocumentCategory.code, DOCUMENT_CATEGORIES):
         db.add(DocumentCategory(code=code, name_en=en, name_km=km, classification=level))
+    for code, en, km, capacity, attributes in await missing(UnitType.code, UNIT_TYPES):
+        t = UnitType(code=code, name_en=en, name_km=km, capacity=capacity)
+        db.add(t)
+        await db.flush()
+        for n, (key, a_en, a_km, kind, label, required, options) in enumerate(attributes):
+            db.add(UnitAttributeDefinition(unit_type_id=t.id, key=key, name_en=a_en, name_km=a_km, data_type=kind, unit_label=label, required=required, options=options, sort_order=n, min_value=0 if kind == "NUMBER" else None))
+    if (await db.execute(select(ChecklistTemplateItem.id).limit(1))).first() is None:
+        for n, (area, area_km, name, name_km, required) in enumerate(CHECKLIST):
+            db.add(ChecklistTemplateItem(area_en=area, area_km=area_km, name_en=name, name_km=name_km, required=required, sort_order=n))
     await db.flush()
 
 
@@ -182,11 +213,51 @@ async def seed_demo_data(db: AsyncSession, roles: dict[str, Role]) -> None:
     await audit(db, None, "system.demo_data_created", "Company", company.id, new={"code": company.code})
 
 
+async def seed_demo_units(db: AsyncSession) -> None:
+    """Units for the demonstration company. Runs once: also for a demo database that was made in Phase 1."""
+    company = (await db.execute(select(Company).where(Company.code == "DEMO"))).scalar_one_or_none()
+    if company is None or (await db.execute(select(RentableUnit.id).where(RentableUnit.company_id == company.id).limit(1))).first():
+        return
+    types = {t.code: t for t in (await db.execute(select(UnitType))).scalars()}
+    definitions = {(d.unit_type_id, d.key): d for d in (await db.execute(select(UnitAttributeDefinition))).scalars()}
+    props = {p.code: p for p in (await db.execute(select(Property).where(Property.company_id == company.id))).scalars()}
+    buildings = {(b.property_id, b.code): b for b in (await db.execute(select(Building))).scalars()}
+    home, office, shop = {"bedrooms": 2, "bathrooms": 1, "balcony": "true"}, {"workstations": 12}, {"frontage": 5}
+    rows = [
+        # property, building, code, floor, type, size, price, deposit, status, attributes
+        ("P1", "A", "A-101", "1", "APARTMENT", 55, 600, 600, "AVAILABLE", home), ("P1", "A", "A-102", "1", "APARTMENT", 55, 600, 600, "AVAILABLE", home),
+        ("P1", "A", "A-103", "1", "APARTMENT", 48, 600, 600, "AVAILABLE", {**home, "bedrooms": 1}), ("P1", "A", "A-201", "2", "APARTMENT", 72, 850, 850, "AVAILABLE", {**home, "bedrooms": 3, "bathrooms": 2}),
+        ("P1", "A", "A-202", "2", "APARTMENT", 72, 850, 850, "UNAVAILABLE", {}), ("P1", "B", "B-DORM1", "G", "DORMITORY", 40, 80, 80, "AVAILABLE", {"room_for": "Women"}),
+        ("P3", None, "O-301", "3", "OFFICE", 120, 1500, 3000, "AVAILABLE", office), ("P3", None, "O-302", "3", "OFFICE", 90, 1100, 2200, "AVAILABLE", office),
+        ("P2", None, "S-01", "G", "SHOP", 60, 900, 1800, "AVAILABLE", shop), ("P2", None, "S-02", "G", "SHOP", 75, 1100, 2200, "AVAILABLE", shop),
+        ("P4", None, "W-01", None, "WAREHOUSE", 800, 2400, 4800, "AVAILABLE", {"ceiling_height": 8, "loading_bays": 2}),
+    ]
+    for prop, building, code, floor, kind, size, price, deposit, status, attributes in rows:
+        if prop not in props:
+            continue
+        p, t = props[prop], types[kind]
+        b = buildings.get((p.id, building))
+        u = RentableUnit(company_id=company.id, property_id=p.id, building_id=b.id if b else None, unit_type_id=t.id, code=code, floor=floor, size=Decimal(size), base_price=Decimal(price), default_deposit=Decimal(deposit),
+                         currency="USD", status=status, furnishing="FURNISHED" if kind in ("APARTMENT", "DORMITORY") else "UNFURNISHED", electricity_meter=f"E-{code}", water_meter=None if kind == "DORMITORY" else f"W-{code}", size_unit="SQM", price_period="MONTHLY", row_version=1)
+        db.add(u)
+        await db.flush()
+        for key, value in attributes.items():
+            d = definitions[(t.id, key)]
+            db.add(UnitAttributeValue(unit_id=u.id, definition_id=d.id, value=str(value), value_num=Decimal(value) if d.data_type == "NUMBER" else None))
+        db.add(UnitStatusHistory(unit_id=u.id, from_status=None, to_status=status, reason="Demo data"))
+        db.add(UnitBasePrice(unit_id=u.id, amount=u.base_price, currency="USD", effective_from=date(2026, 1, 1), reason="Demo data"))
+        if kind == "APARTMENT":
+            for en, km, n in (("Bed", "គ្រែ", 2), ("Wardrobe", "ទូខោអាវ", 1), ("Refrigerator", "ទូទឹកកក", 1)):
+                db.add(UnitInventoryItem(unit_id=u.id, name_en=en, name_km=km, quantity=n, condition="GOOD"))
+    await db.flush()
+
+
 async def seed_initial_data(db: AsyncSession) -> None:
     roles = await sync_roles_and_permissions(db)
     await seed_reference_data(db)
     if get_settings().SEED_DEMO_DATA and get_settings().ENVIRONMENT != "production":
         if (await db.execute(select(Company.id).limit(1))).first() is None and (await db.execute(select(User.id).limit(1))).first() is None:
             await seed_demo_data(db, roles)
+        await seed_demo_units(db)
     # __SEED_MASTER_DATA__
     await db.commit()

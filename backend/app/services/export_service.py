@@ -1,6 +1,8 @@
 import io
 import os
+import re
 from datetime import datetime
+from html import escape
 from typing import Any, Dict, List, Optional
 from fpdf import FPDF
 from openpyxl import Workbook
@@ -180,3 +182,102 @@ def render_excel_workbook(
     wb.save(buf)
     buf.seek(0)
     return buf.read()
+
+
+# A document is a list of blocks: ("title"|"heading"|"text", str), ("table", headers, rows), ("signatures", [labels])
+Block = tuple
+
+
+def _blocks_html(blocks: List[Block], footer: str, watermark: str) -> str:
+    parts = []
+    for b in blocks:
+        if b[0] == "table":
+            head = "".join(f"<th>{escape(str(h))}</th>" for h in b[1])
+            body = "".join("<tr>" + "".join(f"<td>{escape(str(c))}</td>" for c in r) + "</tr>" for r in b[2])
+            parts.append(f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>")
+        elif b[0] == "signatures":
+            parts.append("<div class='signs'>" + "".join(f"<div><div class='line'></div>{escape(x)}</div>" for x in b[1]) + "</div>")
+        else:
+            tag = {"title": "h1", "heading": "h2"}.get(b[0], "p")
+            parts.append(f"<{tag}>{escape(b[1])}</{tag}>")
+    mark = f"<div class='mark'>{escape(watermark)}</div>" if watermark else ""
+    footer_css = re.sub(r'[<>\\]', '', footer).replace('"', "").replace("\n", " ")
+    return f"""<html><head><meta charset="utf-8"><style>
+    @page {{ size: A4; margin: 18mm 16mm 20mm; @bottom-left {{ content: "{footer_css}"; font: 8px 'Noto Sans Khmer', sans-serif; color: #64748b; }} @bottom-right {{ content: counter(page) " / " counter(pages); font-size: 8px; color: #64748b; }} }}
+    body {{ font-family: 'Noto Sans Khmer', 'Inter', sans-serif; font-size: 10.5px; line-height: 1.7; color: #1e293b; }}
+    h1 {{ font-size: 17px; text-align: center; margin: 0 0 10px; }} h2 {{ font-size: 12px; margin: 12px 0 2px; break-after: avoid; }} p {{ margin: 3px 0; white-space: pre-wrap; }}
+    table {{ width: 100%; border-collapse: collapse; margin: 6px 0; }} th, td {{ border: 1px solid #cbd5e1; padding: 4px 6px; text-align: left; }} th {{ background: #f1f5f9; }} tr {{ break-inside: avoid; }}
+    .signs {{ display: flex; gap: 40px; margin-top: 60px; break-inside: avoid; }} .signs > div {{ flex: 1; text-align: center; }} .line {{ border-top: 1px solid #334155; margin-bottom: 4px; }}
+    .mark {{ position: fixed; top: 45%; left: 0; right: 0; text-align: center; font-size: 60px; color: #e2e8f0; transform: rotate(-30deg); z-index: -1; }}
+    </style></head><body>{mark}{''.join(parts)}</body></html>"""
+
+
+def render_blocks_pdf(blocks: List[Block], footer: str = "", watermark: str = "") -> bytes:
+    """A4 text document (agreements, inspection reports). WeasyPrint when installed, else fpdf2 with text shaping for Khmer."""
+    try:
+        import weasyprint  # type: ignore
+    except Exception:  # not installed, or its system libraries are missing
+        weasyprint = None
+    if weasyprint:
+        return weasyprint.HTML(string=_blocks_html(blocks, footer, watermark)).write_pdf()
+
+    pdf, font = _create_fpdf("P", "A4")
+    def shape(*values: str) -> None:
+        """Name the script: a line that starts with Latin text or a digit would otherwise lose its Khmer subscripts."""
+        if font != "Helvetica":
+            khmer = any("\u1780" <= ch <= "\u17ff" for v in values for ch in str(v))
+            try:
+                pdf.set_text_shaping(True, script="Khmr" if khmer else "Latn", direction="ltr")
+            except Exception:  # uharfbuzz missing: Latin text stays correct
+                pass
+
+    def text(value: str) -> str:
+        shape(value)
+        return _write_text(pdf, font, str(value))
+
+    pdf.set_margins(16, 16, 16)
+    pdf.add_page()
+    if watermark:
+        pdf.set_font(font, "B", 11)
+        pdf.set_text_color(190, 60, 60)
+        pdf.multi_cell(0, 7, text(watermark), align="C", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_text_color(30, 41, 59)
+    for b in blocks:
+        if b[0] == "title":
+            pdf.set_font(font, "B", 15)
+            pdf.multi_cell(0, 9, text(b[1]), align="C", new_x="LMARGIN", new_y="NEXT")
+            pdf.ln(2)
+        elif b[0] == "heading":
+            pdf.ln(1.5)
+            pdf.set_font(font, "B", 11)
+            pdf.multi_cell(0, 6.5, text(b[1]), new_x="LMARGIN", new_y="NEXT")
+        elif b[0] == "text":
+            pdf.set_font(font, "", 9.5)
+            pdf.multi_cell(0, 5.6, text(b[1]), new_x="LMARGIN", new_y="NEXT")
+        elif b[0] == "table":
+            pdf.set_font(font, "", 8.5)
+            pdf.ln(1)
+            with pdf.table(line_height=5.2, text_align="LEFT") as table:
+                for r in [b[1], *b[2]]:
+                    cells = table.row()
+                    for c in r:
+                        cells.cell(text(c))
+                shape(*(c for r in [b[1], *b[2]] for c in r))  # the cells are drawn when the table closes
+            pdf.ln(2)
+        elif b[0] == "signatures":
+            if pdf.will_page_break(45):
+                pdf.add_page()
+            pdf.ln(26)
+            pdf.set_font(font, "", 9.5)
+            y, width = pdf.get_y(), pdf.epw / max(len(b[1]), 1)
+            for i, label in enumerate(b[1]):
+                x = pdf.l_margin + i * width
+                pdf.line(x + 6, y, x + width - 6, y)
+                pdf.set_xy(x, y + 1)
+                pdf.multi_cell(width, 5.5, text(label), align="C")
+            pdf.set_x(pdf.l_margin)
+    if footer:
+        pdf.ln(4)
+        pdf.set_font(font, "", 7.5)
+        pdf.multi_cell(0, 4.5, text(footer), new_x="LMARGIN", new_y="NEXT")
+    return bytes(pdf.output())

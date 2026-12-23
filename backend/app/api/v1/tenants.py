@@ -16,14 +16,17 @@ from app.core.security import blind_index, decrypt_text, encrypt_text, mask_numb
 from app.models.auth import User
 from app.models.base import as_utc
 from app.models.org import Branch, Company
+from app.models.agreement import AgreementTenant, AgreementUnit, RentalAgreement
+from app.models.property import Property
 from app.models.tenant import Tenant, TenantAddress, TenantContact, TenantIdentification, TenantNote, TenantRelationship
+from app.models.unit import RentableUnit
 from app.schemas.common import Address, Phone, StrictModel, ok
 from app.services.common import (
     apply_changes, apply_sort, assert_transition, audit, check_version, deny_as_missing, get_system_settings, like, log_export, paginate, row,
 )
 from app.services.export_service import render_excel_workbook
 from app.services.numbering import next_number
-from app.services.tenant_service import contact_key, find_duplicates, name_key, open_obligations
+from app.services.tenant_service import contact_key, find_duplicates, name_key, open_obligations, tenant_filter
 
 router = APIRouter(prefix="/tenants", tags=["Tenants"])
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -134,7 +137,7 @@ class StatusBody(StrictModel):
 
 # ---------------------------------------------------------------------------------- helpers
 async def scoped_tenant(db: AsyncSession, cu: CurrentUser, tenant_id: uuid.UUID, lock: bool = False) -> Tenant:
-    stmt = select(Tenant).where(Tenant.id == tenant_id, Tenant.branch_id.in_(cu.branch_ids()))
+    stmt = select(Tenant).where(Tenant.id == tenant_id, tenant_filter(cu))
     t = (await db.execute(stmt.with_for_update() if lock else stmt)).scalar_one_or_none()
     if t is None:
         raise await deny_as_missing(db, cu, "Tenant", tenant_id, "Tenant")
@@ -209,7 +212,7 @@ async def _list_rows(db: AsyncSession, rows: list[Tenant], with_contact: bool) -
 
 
 def _filters(cu: CurrentUser, q: Optional[str], status: Optional[str], tenant_type: Optional[str], branch_id: Optional[uuid.UUID]):
-    stmt = select(Tenant).where(Tenant.branch_id.in_(cu.branch_ids()))
+    stmt = select(Tenant).where(tenant_filter(cu))
     if q:
         conds = [c.ilike(like(q), escape="\\") for c in (Tenant.tenant_code, Tenant.name_en, Tenant.name_km, Tenant.trading_name_en)]
         digits = contact_key("PHONE", q)
@@ -371,9 +374,19 @@ async def change_status(tenant_id: uuid.UUID, payload: StatusBody, cu: CurrentUs
 
 @router.get("/{tenant_id}/history")
 async def tenant_history(tenant_id: uuid.UUID, cu: CurrentUser = Depends(require_permission("tenants", "view")), db: AsyncSession = Depends(get_db)):
-    """FR-TEN-010. The lists fill up as the agreement (Phase 2) and billing (Phase 3) modules are delivered."""
+    """FR-TEN-010. Invoices, payments and deposits follow in Phase 3."""
     await scoped_tenant(db, cu, tenant_id)
-    return ok({"agreements": [], "invoices": [], "payments": [], "deposits": []})
+    out = []
+    if cu.has_permission("agreements", "view"):
+        q = (select(RentalAgreement, AgreementTenant.role, Property).join(AgreementTenant, AgreementTenant.agreement_id == RentalAgreement.id).join(Property, Property.id == RentalAgreement.property_id)
+             .where(AgreementTenant.tenant_id == tenant_id, cu.property_filter()).order_by(RentalAgreement.start_date.desc()))
+        found = (await db.execute(q)).all()
+        units: Dict[uuid.UUID, list] = {}
+        for aid, code in (await db.execute(select(AgreementUnit.agreement_id, RentableUnit.code).join(RentableUnit, RentableUnit.id == AgreementUnit.unit_id).where(AgreementUnit.agreement_id.in_([a.id for a, _, _ in found])).order_by(RentableUnit.code))).all():
+            units.setdefault(aid, []).append(code)
+        out = [{"id": str(a.id), "agreement_no": a.agreement_no, "agreement_type": a.agreement_type, "status": a.status, "role": role, "property_code": p.code, "units": units.get(a.id, []),
+                "start_date": a.start_date.isoformat(), "end_date": a.end_date.isoformat() if a.end_date else None} for a, role, p in found]
+    return ok({"agreements": out, "invoices": [], "payments": [], "deposits": []})
 
 
 # ---------------------------------------------------------------------------------- contacts, addresses, IDs, relationships, notes
