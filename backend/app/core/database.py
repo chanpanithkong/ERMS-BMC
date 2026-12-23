@@ -26,6 +26,8 @@ if settings.DATABASE_URL.startswith("sqlite"):
     def _set_sqlite_pragma(dbapi_connection, connection_record):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA journal_mode=WAL")  # reads go on while another request writes
+        cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.close()
 
 AsyncSessionLocal = async_sessionmaker(

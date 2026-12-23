@@ -9,6 +9,7 @@ const km = JSON.parse(fs.readFileSync(path.join(root, "lib/locales/km.json"), "u
 const has = (s) => s in km || s.trim() in km || s.trim().toUpperCase().replace(/\s+/g, "_") in km;
 const PROPS = new Set(["title", "subtitle", "description", "label", "placeholder", "submitLabel", "note", "hint", "done", "group", "text", "role"]);
 const CALLS = new Set(["tr", "ts", "opts", "options", "status", "add", "check"]);
+const NAMES = new Set(["Android", "iPhone", "iPad", "Windows", "Mac OS", "Linux"]); // product names stay as they are
 const missing = new Map();
 
 function literals(node, out = []) {
@@ -23,7 +24,7 @@ function literals(node, out = []) {
 for (const file of fs.readdirSync(root, { recursive: true }).filter((f) => f.endsWith(".tsx") && !f.endsWith("layout.tsx") || f.endsWith("nav.ts"))) {
   const src = ts.createSourceFile(file, fs.readFileSync(path.join(root, file), "utf8"), ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const note = (s) => {
-    if (/[ក-៿]/.test(s) || !/[A-Za-z]{2}/.test(s) || /^[a-z_-]+$/.test(s) || /[/{}]{1}\w*$/.test(s) || has(s)) return;
+    if (/[ក-៿]/.test(s) || !/[A-Za-z]{2}/.test(s) || /^[a-z_-]+$/.test(s) || /[/{}]{1}\w*$/.test(s) || NAMES.has(s) || has(s)) return;
     missing.set(s, file);
   };
   (function visit(n) {

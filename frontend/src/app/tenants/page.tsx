@@ -80,7 +80,7 @@ function Tenants() {
           </Select>
         </FilterBar>
         <DataTable<TenantRow> rows={list.rows} server={list} onRow={(t) => router.push(`/tenants/${t.id}`)} columns={[
-          { label: "Code", sort: "tenant_code", cell: (t) => <span className="font-mono text-xs font-semibold">{t.tenant_code}</span> },
+          { label: "Code", sort: "tenant_code", cell: (t) => <span className="whitespace-nowrap font-mono text-xs font-semibold">{t.tenant_code}</span> },
           { label: "Name", sort: "name_en", cell: (t) => <div><div className="font-medium">{t.name_en}</div><div className="text-xs text-muted-foreground khmer-safe">{t.name_km}</div></div> },
           { label: "Tenant type", cell: (t) => tr(t.tenant_type) },
           ...(can("tenant_details") ? [{ label: "Phone", cell: (t: TenantRow) => <span className="tabular-nums">{t.phone ?? "—"}</span> }] : []),

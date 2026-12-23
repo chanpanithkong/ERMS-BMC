@@ -699,6 +699,9 @@ export function statusTone(status: string): "slate" | "blue" | "emerald" | "ambe
   return "slate";
 }
 
+// Open dialogs, topmost last: Escape closes only the top one.
+const openModals: symbol[] = [];
+
 export function Modal({
   open,
   onClose,
@@ -713,18 +716,30 @@ export function Modal({
   maxWidth?: string;
 }) {
   const { tr } = useAuth();
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  });
   useEffect(() => {
     if (!open) return;
+    const me = Symbol();
+    openModals.push(me);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && openModals.at(-1) === me) closeRef.current();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-  if (!open) return null;
-  return (
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      openModals.splice(openModals.indexOf(me), 1);
+    };
+  }, [open]);
+  if (!open || typeof document === "undefined") return null;
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-      <div className={cn("w-full rounded-xl border border-border bg-card text-card-foreground shadow-xl max-h-[90vh] flex flex-col overflow-hidden", maxWidth)}>
+      <div role="dialog"
+        aria-modal="true"
+        aria-label={tr(title)}
+        className={cn("w-full rounded-xl border border-border bg-card text-card-foreground shadow-xl max-h-[90vh] flex flex-col overflow-hidden", maxWidth)}>
         <div className="flex items-center justify-between border-b border-border bg-muted/50 px-6 py-4">
           <h3 className="text-lg font-semibold khmer-safe">{tr(title)}</h3>
           <Tooltip content={tr("Close (Esc)")} side="left">
@@ -740,7 +755,8 @@ export function Modal({
         </div>
         <div className="overflow-y-auto p-6">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

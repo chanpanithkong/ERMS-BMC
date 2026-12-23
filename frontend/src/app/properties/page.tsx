@@ -38,7 +38,7 @@ function Properties() {
           </Select>
         </FilterBar>
         <DataTable<Property> rows={list.rows} server={list} onRow={(p) => router.push(`/properties/${p.id}`)} columns={[
-          { label: "Code", sort: "code", cell: (p) => <span className="font-mono text-xs font-semibold">{p.code}</span> },
+          { label: "Code", sort: "code", cell: (p) => <span className="whitespace-nowrap font-mono text-xs font-semibold">{p.code}</span> },
           { label: "Name", sort: "name_en", cell: (p) => <span className="font-medium">{pick(p.name_en, p.name_km)}</span> },
           { label: "Type", cell: (p) => pick(p.type_name_en, p.type_name_km) },
           { label: "Branch", cell: (p) => p.branch_code },

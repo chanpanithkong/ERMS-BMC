@@ -1,7 +1,7 @@
 "use client";
 
 // Building blocks shared by every page: config-driven form dialog, tables, tabs, server-side lists.
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { Badge, Button, Card, cn, Input, Modal, PaginationBar, Select, Th, usePagination } from "@/components/ui";
@@ -37,7 +37,7 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { key:
 export function Details({ items }: { items: [label: string, value: React.ReactNode][] }) {
   const { tr } = useAuth();
   return (
-    <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+    <dl className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,11rem),1fr))] gap-x-6 gap-y-3">
       {items.map(([label, value]) => (
         <div key={label} className="min-w-0">
           <dt className="text-xs text-muted-foreground khmer-safe">{tr(label)}</dt>
@@ -239,6 +239,8 @@ function FormBody({ fields, initial, onSubmit, onClose, submitLabel, danger, not
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const shown = fields.filter((f) => !f.when || f.when(values));
+  const problem = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { if (error) problem.current?.scrollIntoView({ block: "start", behavior: "smooth" }); }, [error, matches]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -279,7 +281,7 @@ function FormBody({ fields, initial, onSubmit, onClose, submitLabel, danger, not
           );
         })}
       </div>
-      <Notice>{error}</Notice>
+      <div ref={problem}><Notice>{error}</Notice></div>
       {issues.filter((i) => !known.has(i.field.split(".")[0])).map((i) => <Notice key={i.field}>{i.field}: {i.message_en}</Notice>)}
       {matches && (
         <div className="space-y-3 rounded-lg border border-warning/40 bg-warning-soft/50 p-3">

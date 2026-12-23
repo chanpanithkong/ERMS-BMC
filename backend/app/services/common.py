@@ -114,6 +114,9 @@ async def audit(
     if db.bind.dialect.name == "postgresql":
         # Serialises chain writers until commit, so two requests never share a predecessor.
         await db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _AUDIT_LOCK_KEY})
+    else:
+        # SQLite: any write statement takes the one write lock, held until commit. It changes no row.
+        await db.execute(text("UPDATE audit_logs SET seq = seq WHERE 1 = 0"))
     last = (await db.execute(select(AuditLog.seq, AuditLog.row_hash).order_by(AuditLog.seq.desc()).limit(1))).first()
     entry = AuditLog(
         seq=(last.seq + 1) if last else 1,

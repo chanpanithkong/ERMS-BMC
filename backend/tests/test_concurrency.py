@@ -1,4 +1,4 @@
-"""Races that only a real server database can show. Skipped on SQLite."""
+"""Requests that race each other. Those that need row locks run on PostgreSQL only."""
 import asyncio
 
 import pytest
@@ -7,9 +7,21 @@ from app.core.database import AsyncSessionLocal, engine
 from app.services.common import verify_audit_chain
 from tests.conftest import As, code
 
-pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.skipif(engine.dialect.name != "postgresql", reason="needs PostgreSQL")]
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+postgres_only = pytest.mark.skipif(engine.dialect.name != "postgresql", reason="needs PostgreSQL")
 
 
+async def test_parallel_audited_reads_keep_one_chain():
+    """Opening a tenant writes an audit entry; two pages opened together must not collide."""
+    u = await As.user("rentoff")
+    tenant = (await u.get("/tenants"))[0]["id"]
+    rs = await asyncio.gather(*(u.req("GET", f"/tenants/{tenant}") for _ in range(12)))
+    assert [r.status_code for r in rs] == [200] * 12
+    async with AsyncSessionLocal() as db:
+        assert (await verify_audit_chain(db))["valid"] is True
+
+
+@postgres_only
 async def test_parallel_registration_numbers_duplicates_and_audit_chain():
     u = await As.user("rentoff")
     branch = next(b["id"] for b in await u.get("/branches"))
@@ -28,6 +40,7 @@ async def test_parallel_registration_numbers_duplicates_and_audit_chain():
         assert (await verify_audit_chain(db))["valid"] is True
 
 
+@postgres_only
 async def test_parallel_updates_only_one_wins():
     gm = await As.user("gm")
     p = next(x for x in await gm.get("/properties") if x["code"] == "P4")

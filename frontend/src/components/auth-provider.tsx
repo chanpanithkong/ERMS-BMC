@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { apiFetch, apiSend, refreshSession, setAccessToken } from "@/lib/api";
 import { setFormats } from "@/lib/format";
@@ -69,13 +69,18 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
-  const [lang, setLangState] = useState<Lang>(() => {
-    if (typeof window !== "undefined") {
+  // The server renders English; the saved language is applied before the first paint, after hydration.
+  const [lang, setLangState] = useState<Lang>("en");
+  const [langRead, setLangRead] = useState(false);
+  useLayoutEffect(() => {
+    try {
       const saved = localStorage.getItem("app.lang");
-      if (saved === "km" || saved === "en") return saved;
+      if (saved === "km" || saved === "en") setLangState(saved);
+    } catch {
+      // storage is blocked: stay with English
     }
-    return "en";
-  });
+    setLangRead(true);
+  }, []);
   const [settings, setSettings] = useState<PublicSettings | null>(null);
   const [branches, setBranches] = useState<BranchOption[]>([]);
   const [activeBranchId, setActiveBranchIdState] = useState<string>(() => {
@@ -126,13 +131,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [applyProfile]);
 
   useEffect(() => {
+    if (!langRead) return;
     setCurrentLang(lang);
     try {
       localStorage.setItem("app.lang", lang);
     } catch {
       // ignore
     }
-  }, [lang]);
+  }, [lang, langRead]);
 
   // A page load has no access token yet: the session cookie gives a new one.
   useEffect(() => {

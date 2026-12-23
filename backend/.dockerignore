@@ -5,3 +5,7 @@ __pycache__
 *.db
 uploads
 .git
+outbox
+tests
+.env
+*.db-*

@@ -12,6 +12,14 @@ import { fmtDateTime } from "@/lib/format";
 interface Session { id: string; created_at: string; last_seen_at: string; ip_address: string | null; user_agent: string | null; current: boolean }
 interface Login { id: string; created_at: string; success: boolean; failure_reason: string | null; ip_address: string | null }
 
+/** "Chrome · Windows" from a browser's user-agent text; the full text stays in the tooltip. */
+function deviceName(ua: string | null) {
+  if (!ua) return "—";
+  const browser = [["Edg/", "Edge"], ["OPR/", "Opera"], ["Firefox/", "Firefox"], ["Chrome/", "Chrome"], ["Safari/", "Safari"]].find(([k]) => ua.includes(k))?.[1];
+  const system = [["Android", "Android"], ["iPhone", "iPhone"], ["iPad", "iPad"], ["Windows", "Windows"], ["Mac OS", "macOS"], ["Linux", "Linux"]].find(([k]) => ua.includes(k))?.[1];
+  return [browser, system].filter(Boolean).join(" · ") || ua.slice(0, 40);
+}
+
 export default function AccountPage() {
   const { user, tr, lang, setLang, pick, refreshProfile } = useAuth();
   const sessions = useData<Session[]>("/auth/sessions");
@@ -85,7 +93,7 @@ export default function AccountPage() {
       </div>
       <Section title="Signed-in devices" actions={<MonitorSmartphone className="size-5 text-primary" />}>
         <DataTable<Session> rows={sessions.data} columns={[
-          { label: "Device", cell: (s) => <span className="block max-w-md truncate text-xs" title={s.user_agent ?? ""}>{s.user_agent ?? "—"}</span> },
+          { label: "Device", cell: (s) => <span className="whitespace-nowrap" title={s.user_agent ?? ""}>{deviceName(s.user_agent)}</span> },
           { label: "IP", cell: (s) => <span className="font-mono text-xs">{s.ip_address}</span> },
           { label: "Signed in", cell: (s) => fmtDateTime(s.created_at) },
           { label: "Last activity", cell: (s) => fmtDateTime(s.last_seen_at) },

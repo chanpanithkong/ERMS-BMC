@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_db_password}
       TZ: Asia/Phnom_Penh
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
     healthcheck:
@@ -24,8 +24,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-erms_minio}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change_me_minio_secret}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - minio_data:/bitnami/minio/data
 
@@ -39,11 +39,26 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-erms_minio}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-change_me_minio_secret}
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      FIELD_ENCRYPTION_KEY: ${FIELD_ENCRYPTION_KEY:-change_me_to_another_random_64_char_secret}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      TRUST_PROXY_HEADERS: "true"
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:8080}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-no-reply@example.com}
+      CLAMAV_HOST: ${CLAMAV_HOST:-}
+      OUTBOX_DIR: /data/outbox
+      UPLOAD_DIR: /data/uploads
       TZ: Asia/Phnom_Penh
-    ports:
-      - "8000:8000"
+    # Reached only through nginx: the backend trusts the client address nginx passes on.
+    expose:
+      - "8000"
     volumes:
-      - pg_backups:/backups
+      - app_data:/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -64,11 +79,19 @@ services:
       - -c
       - |
         mkdir -p /backups
+        # A new installation has no tables until the backend has started once.
+        until psql -Atc "SELECT 1 FROM roles LIMIT 1" 2>/dev/null | grep -q 1; do sleep 10; done
         while true; do
-          TS=$$(date +%Y%m%d_%H%M%S)
-          pg_dump -Fc | gzip > "/backups/erms_prod_$$TS.dump.gz" || true
-          find /backups -name "erms_prod_*.dump.gz" -mtime +14 -delete || true
-          sleep 86400
+          # The unfinished file is overwritten by the next try, so a failure never looks like a backup.
+          if pg_dump -Fc -f /backups/unfinished.part; then
+            F="/backups/erms_prod_$$(date +%Y%m%d_%H%M%S).dump"
+            mv /backups/unfinished.part "$$F" && echo "Backup written: $$F"
+            find /backups -name "erms_prod_*.dump" -mtime +14 -delete
+            sleep 86400
+          else
+            echo "BACKUP FAILED, next try in 10 minutes" >&2
+            sleep 600
+          fi
         done
     depends_on:
       postgres:
@@ -79,13 +102,14 @@ services:
       context: ./frontend
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+        NEXT_PUBLIC_SHOW_DEMO: ${NEXT_PUBLIC_SHOW_DEMO:-true}
     restart: unless-stopped
     environment:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
       BACKEND_INTERNAL_URL: http://backend:8000
       TZ: Asia/Phnom_Penh
-    ports:
-      - "3000:3000"
+    expose:
+      - "3000"
     depends_on:
       - backend
 
@@ -93,7 +117,7 @@ services:
     image: nginx:1.25-alpine
     restart: unless-stopped
     ports:
-      - "8080:80"
+      - "${HTTP_PORT:-8080}:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
@@ -101,6 +125,7 @@ services:
       - backend
 
 volumes:
+  app_data:
   pg_data:
   minio_data:
   pg_backups:

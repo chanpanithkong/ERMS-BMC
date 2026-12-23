@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.deps import CurrentUser, get_current_user, require_permission
 from app.core.exceptions import bad_request, conflict, forbidden, not_found, unprocessable
-from app.models.auth import User, UserPropertyAccess
+from app.models.auth import Role, User, UserPropertyAccess, UserRole
 from app.models.org import (
     DUPLICATE_RULES, Branch, Company, Currency, DocumentSequence, DocumentTemplate, ExchangeRate, FeeCode, RentalTermDefault, TaxCode,
 )
@@ -208,8 +208,13 @@ async def create_company(payload: CompanyCreate, cu: CurrentUser = Depends(requi
     c = Company(**payload.model_dump(), created_by=cu.id)
     db.add(c)
     await db.flush()
-    # The creator must be able to finish the setup of the new company.
-    db.add(UserPropertyAccess(user_id=cu.id, scope_type="COMPANY", scope_id=c.id))
+    # The creator must be able to finish the setup of the new company. Owners and administrators
+    # made by app.cli before any company existed get the first one; later companies are granted by hand.
+    members = {cu.id}
+    if not (await db.execute(select(Company.id).where(Company.id != c.id))).first():
+        members |= set((await db.execute(select(UserRole.user_id).join(Role, Role.id == UserRole.role_id).where(
+            Role.code.in_(("OWNER", "SYSADMIN")), UserRole.status == "ACTIVE"))).scalars())
+    db.add_all(UserPropertyAccess(user_id=uid, scope_type="COMPANY", scope_id=c.id) for uid in members)
     db.add(RentalTermDefault(company_id=c.id, created_by=cu.id))
     await create_default_sequences(db, c.id, cu.id)
     await audit(db, cu, "company.created", "Company", c.id, new=payload.model_dump())

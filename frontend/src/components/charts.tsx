@@ -119,7 +119,7 @@ export function Donut({
     pct: total > 0 ? Math.round(((Number(d.value) || 0) / total) * 100) : 0,
   }));
   return (
-    <div className="flex flex-col items-center gap-5 sm:flex-row">
+    <div className="flex flex-col items-center gap-5 2xl:flex-row">
       <div className="relative size-44 shrink-0">
         <ResponsiveContainer>
           <PieChart>
@@ -131,6 +131,7 @@ export function Donut({
               outerRadius={78}
               paddingAngle={empty ? 0 : 2.5}
               stroke="none"
+              isAnimationActive={false}
             >
               {(empty ? [{ color: "var(--border)" }] : colored).map((d, i) => (
                 <Cell key={i} fill={d.color} />
@@ -146,7 +147,7 @@ export function Donut({
           </div>
         </div>
       </div>
-      <ul className="w-full min-w-44 flex-1 space-y-3 text-xs">
+      <ul className="w-full min-w-0 flex-1 space-y-3 text-xs">
         {colored.map((d) => (
           <li key={d.name} className="space-y-1">
             <div className="flex items-center gap-2">
