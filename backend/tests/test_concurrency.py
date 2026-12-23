@@ -1,0 +1,36 @@
+"""Races that only a real server database can show. Skipped on SQLite."""
+import asyncio
+
+import pytest
+
+from app.core.database import AsyncSessionLocal, engine
+from app.services.common import verify_audit_chain
+from tests.conftest import As, code
+
+pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.skipif(engine.dialect.name != "postgresql", reason="needs PostgreSQL")]
+
+
+async def test_parallel_registration_numbers_duplicates_and_audit_chain():
+    u = await As.user("rentoff")
+    branch = next(b["id"] for b in await u.get("/branches"))
+
+    def body(i, phone):
+        return {"branch_id": branch, "tenant_type": "INDIVIDUAL", "name_en": f"Parallel Number{i}", "contacts": [{"contact_type": "PHONE", "value": phone}]}
+
+    made = await asyncio.gather(*(u.post("/tenants", body(i, f"0711{i:05d}")) for i in range(12)))
+    assert [r.status_code for r in made] == [201] * 12
+    numbers = sorted(int(r.json()["data"]["tenant_code"][2:]) for r in made)
+    assert numbers == list(range(numbers[0], numbers[0] + 12))  # unique and without gaps
+
+    same = await asyncio.gather(*(u.post("/tenants", body(f"Same{i}", "0722999999")) for i in range(6)))
+    assert sorted(r.status_code for r in same) == [201] + [409] * 5
+    async with AsyncSessionLocal() as db:
+        assert (await verify_audit_chain(db))["valid"] is True
+
+
+async def test_parallel_updates_only_one_wins():
+    gm = await As.user("gm")
+    p = next(x for x in await gm.get("/properties") if x["code"] == "P4")
+    rs = await asyncio.gather(*(gm.patch(f"/properties/{p['id']}", {"floors": 2 + i}, p["row_version"]) for i in range(5)))
+    assert sorted(r.status_code for r in rs) == [200] + [409] * 4
+    assert {code(r) for r in rs if r.status_code == 409} == {"VERSION_CONFLICT"}
