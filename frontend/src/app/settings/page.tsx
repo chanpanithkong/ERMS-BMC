@@ -216,7 +216,7 @@ function UnitListsTab() {
   const saveAttribute = (a?: Row) => open({
     title: a ? "Edit attribute" : "New attribute", initial: a ? { ...a, unit_type_id: a.type.id } : { data_type: "TEXT", sort_order: "0", is_active: true },
     fields: [{ key: "unit_type_id", label: "Unit type", type: "select", required: true, options: typeOptions, disabled: Boolean(a) }, { key: "key", label: "Key", required: true, disabled: Boolean(a), hint: "Small letters and _, for example max_occupancy" }, ...NAMES,
-      { key: "data_type", label: "Kind of value", type: "select", required: true, options: opts("TEXT", "NUMBER", "BOOLEAN", "CHOICE") }, { key: "options", label: "Choices", type: "list", hint: "Separate with commas", when: (v) => v.data_type === "CHOICE" }, { key: "unit_label", label: "Measured in", when: (v) => v.data_type === "NUMBER" },
+      { key: "data_type", label: "Kind of value", type: "select", required: true, options: opts("TEXT", "NUMBER", "BOOLEAN", "CHOICE", "DATE") }, { key: "options", label: "Choices", type: "list", hint: "Separate with commas", when: (v) => v.data_type === "CHOICE" }, { key: "unit_label", label: "Measured in", when: (v) => v.data_type === "NUMBER" },
       { key: "min_value", label: "Smallest value", type: "number", when: (v) => v.data_type === "NUMBER" }, { key: "max_value", label: "Largest value", type: "number", when: (v) => v.data_type === "NUMBER" }, { key: "sort_order", label: "Order", type: "number", required: true }, { key: "required", label: "Needed before a unit can be let", type: "checkbox" }, ACTIVE],
     onSubmit: async ({ unit_type_id, ...v }) => { await apiSend("PUT", `/unit-types/${a ? a.type.id : unit_type_id}/attributes`, { ...v, ...(a ? { key: a.key } : {}) }); types.reload(); },
   });
@@ -270,6 +270,42 @@ const GENERAL: Field[] = [
 ];
 const SWITCHES: [string, string][] = [["collect_gender", "Record the gender of tenants"], ["collect_date_of_birth", "Record the date of birth of tenants"]];
 const DUPLICATES: [string, string][] = [["PHONE", "Same phone"], ["EMAIL", "Same e-mail"], ["IDENTIFICATION", "Same ID number"], ["NAME_DOB", "Same name and date of birth"], ["REGISTRATION_NO", "Same registration no."]];
+
+const WORKING: Field[] = [
+  { key: "reading_high_factor", label: "Flag a meter reading above this multiple of the average", type: "number", required: true }, { key: "reading_average_periods", label: "Periods in the average", type: "number", required: true },
+  { key: "cost_overrun_pct", label: "Maintenance cost may exceed the approval by (%)", type: "number", required: true }, { key: "emergency_approval_hours", label: "Hours to approve an emergency afterwards", type: "number", required: true },
+  { key: "renewal_alert_days", label: "Warn before an agreement ends (days)", required: true, hint: "Separate with commas" }, { key: "online_payment_bank_account", label: "Bank account for online payments", type: "select", options: [] }, { key: "over_budget", label: "Expense above the budget", type: "select", required: true, options: opts("WARN", "ESCALATE") },
+];
+
+function WorkingRules() {
+  const { tr, can } = useAuth();
+  const cfg = useData<Values>("/settings/options");
+  const properties = useData<{ id: string; code: string }[]>("/properties?page_size=200");
+  const banks = useData<{ id: string; name: string; currency: string }[]>(can("payments") || can("expenses") ? "/bank-accounts" : null);
+  const [changes, setChanges] = useState<Values>({});
+  const [error, setError] = useState("");
+  const edit = can("settings", "update");
+  if (!cfg.data) return <Notice>{cfg.error}</Notice>;
+  const v: Values = { ...cfg.data, renewal_alert_days: (cfg.data.renewal_alert_days as number[]).join(", "), ...changes };
+  const separate = v.separate_utility_invoice as string[];
+  const save = async () => {
+    setError("");
+    const body = { ...changes };
+    if (body.online_payment_bank_account === "") body.online_payment_bank_account = null;
+    if (body.renewal_alert_days) body.renewal_alert_days = String(body.renewal_alert_days).split(",").map((x) => Number(x.trim())).filter(Boolean);
+    try { await apiSend("PUT", "/settings/options", body); setChanges({}); cfg.reload(); } catch (e) { setError(errorText(e)); }
+  };
+  return (
+    <Section title="Working rules" actions={edit && <Button size="sm" disabled={!Object.keys(changes).length} onClick={save}>{tr("Save")}</Button>}>
+      <div className="space-y-5"><Notice>{error}</Notice>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">{WORKING.map((f) => <div key={f.key} className="text-xs font-medium text-muted-foreground khmer-safe">{tr(f.label)}<FieldInput f={{ ...f, disabled: !edit, ...(f.key === "online_payment_bank_account" ? { options: (banks.data ?? []).map((b) => ({ value: b.id, label: `${b.name} (${b.currency})` })) } : {}) }} value={v[f.key]} onChange={(x) => setChanges({ ...changes, [f.key]: x })} /></div>)}</div>
+        {([["portal_enabled", "Tenant portal: tenants can sign in"], ["assets_enabled", "Rent out vehicles and equipment"]] as const).map(([k, l]) => <label key={k} className="flex items-center gap-2 text-sm khmer-safe"><input type="checkbox" disabled={!edit} checked={Boolean(v[k])} onChange={(e) => setChanges({ ...changes, [k]: e.target.checked })} /> {tr(l)}</label>)}
+        <label className="flex items-center gap-2 text-sm khmer-safe"><input type="checkbox" disabled={!edit} checked={Boolean(v.credit_unused_rent)} onChange={(e) => setChanges({ ...changes, credit_unused_rent: e.target.checked })} /> {tr("Credit unused rent when an agreement ends early")}</label>
+        <div className="space-y-2"><h3 className="text-sm font-semibold khmer-safe">{tr("Utilities on their own invoice")}</h3><div className="flex flex-wrap gap-4">{properties.data?.map((p) => <label key={p.id} className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={!edit} checked={separate.includes(p.id)} onChange={(e) => setChanges({ ...changes, separate_utility_invoice: e.target.checked ? [...separate, p.id] : separate.filter((x) => x !== p.id) })} /> {p.code}</label>)}</div></div>
+      </div>
+    </Section>
+  );
+}
 
 function GeneralTab() {
   const { tr, can, user, refreshProfile } = useAuth();
@@ -354,7 +390,7 @@ export default function SettingsPage() {
       </div>}
       {tab === "units" && <UnitListsTab />}
       {tab === "lists" && <ListsTab />}
-      {tab === "general" && <GeneralTab />}
+      {tab === "general" && <div className="space-y-5"><GeneralTab /><WorkingRules /></div>}
     </div>
   );
 }

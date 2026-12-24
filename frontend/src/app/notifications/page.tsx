@@ -5,6 +5,8 @@ import Link from "next/link";
 import { CheckCheck } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { apiFetch } from "@/lib/api";
+import { Tabs } from "@/components/form";
+import { Deliveries, MessageRules } from "@/components/message-rules";
 import { fmtDateTime } from "@/lib/format";
 import { Badge, Button, Card, PageHeader } from "@/components/ui";
 
@@ -20,7 +22,7 @@ interface Item {
 
 const TONE = { CRITICAL: "rose", WARNING: "amber", INFO: "blue" } as const;
 
-export default function NotificationsPage() {
+function Inbox() {
   const { tr, t } = useAuth();
   const [items, setItems] = useState<Item[]>([]);
   const load = useCallback(async () => {
@@ -33,15 +35,11 @@ export default function NotificationsPage() {
 
   return (
     <div className="space-y-5">
-      <PageHeader
-        title={tr("Notifications")}
-        subtitle={tr("System alerts, approvals and reminders")}
-        action={
+      <div className="flex justify-end">
           <Button variant="outline" onClick={async () => { await apiFetch("/notifications/read-all", { method: "POST" }); await load(); }}>
             <CheckCheck className="h-4 w-4" /> {tr("Mark all read")}
           </Button>
-        }
-      />
+      </div>
       <Card className="divide-y divide-border">
         {items.map((n) => (
           <div key={n.id} className={`flex items-start justify-between gap-4 p-4 ${n.is_read ? "opacity-60" : ""}`}>
@@ -50,7 +48,7 @@ export default function NotificationsPage() {
                 <Badge tone={TONE[n.severity]} dot>{n.severity}</Badge>
                 <span className="font-medium">{n.title}</span>
               </div>
-              <p className="mt-1 text-sm text-muted-foreground">{n.message}</p>
+              <p className="mt-1 whitespace-pre-line text-sm text-muted-foreground">{n.message}</p>
               <p className="mt-1 text-xs text-muted-foreground">{fmtDateTime(n.created_at)}</p>
             </div>
             <div className="flex shrink-0 gap-2">
@@ -67,4 +65,12 @@ export default function NotificationsPage() {
       </Card>
     </div>
   );
+}
+
+export default function NotificationsPage() {
+  const { can } = useAuth();
+  const [tab, setTab] = useState("inbox");
+  return <div className="space-y-5"><PageHeader title="Notifications" subtitle="System alerts, approvals and reminders" />
+    {can("settings", "update") && <Tabs value={tab} onChange={setTab} tabs={[{ key: "inbox", label: "Inbox" }, { key: "rules", label: "Message rules" }, { key: "sent", label: "Sent messages" }]} />}
+    {tab === "rules" ? <MessageRules /> : tab === "sent" ? <Deliveries /> : <Inbox />}</div>;
 }

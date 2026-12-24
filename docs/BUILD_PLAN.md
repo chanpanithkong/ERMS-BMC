@@ -1,39 +1,40 @@
 # Build plan: Rental Management System (ERMS)
 
-The phases follow SRS chapter 23. Each phase ends with a version that is tested and can be used.
+The phases follow SRS chapter 23.
 
 | Phase | Modules | Acceptance | Status |
 |---|---|---|---|
-| 1 Foundation | AUTH, ORG, TEN, DOC (basic), AUD, properties (basic) | AC-01, AC-02, AC-15 | **Built** |
+| 1 Foundation | AUTH, ORG, TEN, DOC, AUD, properties (basic) | AC-01, AC-02, AC-15 | **Built** |
 | 2 Units and Rental Agreements | PROP, AGR, INS (move-in) | AC-03, AC-04 | **Built** |
-| 3 Billing and Payments | PRC, BILL, PAY, DEP, ACC posting core | AC-05 to AC-11 | Next |
-| 4 Utilities and Maintenance | UTIL, MNT, INS (move-out), REN | AC-12 to AC-14 | |
-| 5 Reports and Accounting | RPT, DSH, EXP, ACC | AC-16 to AC-18 | |
-| 6 Advanced Features | NTF channels, tenant portal, online payments, AST | AC-19, AC-20 | |
+| 3 Billing and Payments | PRC, BILL, PAY, DEP, ACC posting core | AC-05 to AC-11 | **Built** |
+| 4 Utilities and Maintenance | UTIL, MNT, INS (move-out), REN | AC-12 to AC-14 | **Built** |
+| 5 Reports and Accounting | RPT, DSH, EXP, ACC | AC-16 to AC-18 | **Built** |
+| 6 Advanced Features | NTF channels, tenant portal, online payments, AST | AC-19, AC-20 | **Built**; both criteria are open |
 
-## Phase 3, in this order
+[TRACEABILITY.md](TRACEABILITY.md) shows each requirement with its tests.
 
-1. Charge codes and accounts, tax on charges, invoices from the rental schedule (daily job), credit notes and adjustments
-   after a change in the past.
-2. Payments with receipts, allocation, exchange rate on the payment, `Idempotency-Key`; refunds with approval limits.
-3. Deposits as their own ledger. The entries under **Deposits and advance rent** (`agreement_funds`) move into it.
-4. Late fees, tenant statement, posting core for accounting.
-5. Finish the Phase 2 items marked `partial` that wait for money: payment history of tenants, money paid before a cancellation.
+## Not built
 
-Phase 4 finishes move-out, renewal, termination and the tenant status Former. Not planned yet: custom billing periods
-(FR-PRC-001) and variable rent (FR-PRC-003).
+- Variable rent per period (FR-PRC-003, priority Could). Use a manual invoice for the variable part.
+- Owner statements (D-15) and advanced analytics. The SRS names them for Phase 6 without requirements.
+- Automatic deletion of old documents (FR-DOC-008): the system lists what is due; deleting waits for decision D-20.
+- Editable layouts for invoices and receipts (FR-ORG-009). The agreement texts can be edited.
 
-## Before the first real use of Phase 2
+## Before the first real use
 
-- A legal adviser has to review the agreement texts and electronic signatures (A-07, V-01, V-08).
-- Confirm the two defaults that were chosen: a draft does not hold a unit (D-05), and short-term agreements are billed by
-  nights while the others use calendar months (D-02).
-- Check the unit types, their attributes, the move-in checklist and the 36-month approval rule for your company.
+| Who | What |
+|---|---|
+| Lawyer | Agreement texts, electronic signature, late fees, deposit deductions, notice and termination rules (A-07, V-01, V-03, V-04, V-08, V-09) |
+| Accountant | Chart of accounts, account mapping, revenue recognition, statements, capital or operating expenses (V-06) |
+| Accountant | Tax rates and utility prices (V-07, V-10, V-11). None is preset; the demo data are examples |
+| Native speaker | All Khmer texts and printed documents (DP-05, AC-19) |
+| Owner | The defaults chosen for D-02 to D-20, for example: a draft does not hold a unit (D-05), short-term rentals are billed by nights (D-02) |
+| Owner | Contracts with a payment provider and an SMS provider (DP-02, DP-04), then a test with their test accounts |
+| IT | HTTPS, SMTP, ClamAV if wanted, copies of the backups on another computer, one practice restore |
+| IT | Load test with the amounts of workload W1 (AC-20) |
+| Security | A penetration test before the tenant portal is open to the internet (RK-09) |
 
-## Before the first real use of Phase 1
+## Database changes
 
-- The Khmer texts need a review by a native speaker (DP-05).
-- Decisions D-01, D-11, D-18 and D-20 (how long documents are kept).
-- HTTPS, SMTP and, if wanted, a ClamAV server.
-- Database changes: missing tables are created at the start. Changes to existing tables need an Alembic migration. Phase 2
-  only adds tables, so a Phase 1 database works after the update; see "Update" in the README.
+Missing tables are created at the start. A change to an existing table needs an Alembic migration. The migrations 0001 to 0006
+follow the phases and only add tables.

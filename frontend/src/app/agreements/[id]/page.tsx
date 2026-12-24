@@ -1,15 +1,17 @@
 "use client";
 
-import React, { use, useState } from "react";
+import React, { Suspense, use, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Check, Download, FileSignature, Pencil, Undo2 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { BillsTable, LinesTable, useCodeText } from "@/components/agreement-parts";
 import { type Agreement, type Bill, type Impact, type Line, type Options, TERM_TEXTS } from "@/components/agreement-types";
+import { LeaseEndTab, UtilitiesTab } from "@/components/agreement-end";
 import { DocumentsPanel } from "@/components/documents-panel";
-import { DataTable, Details, type Field, Notice, REASON, StatusBadge, Tabs, useData, useDialog, type Values } from "@/components/form";
-import { choices, FREQUENCIES, type Unit } from "@/components/unit-fields";
+import { DataTable, Details, type Field, Notice, REASON, StatusBadge, Tabs, useData, useDialog, useServerList, type Values } from "@/components/form";
+import { Money } from "@/components/finance";
+import { choices, CHARGE_FREQUENCIES, type Unit } from "@/components/unit-fields";
 import { Badge, Button, cn, Modal, PageHeader, Section } from "@/components/ui";
 import { apiFetch, apiSend, downloadFile, errorText } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtNumber, today } from "@/lib/format";
@@ -54,7 +56,26 @@ function ScheduleTab({ id }: { id: string }) {
   );
 }
 
-export default function AgreementPage({ params }: { params: Promise<{ id: string }> }) {
+interface Difference { id: string; charge_code: string; period_start: string; period_end: string; invoice_no: string | null; billed?: string; expected?: string; difference: string; currency: string }
+/** Invoices of the agreement, and what a price change for the past still leaves open (BR-PRC-004). */
+function BillingTab({ id }: { id: string }) {
+  const { tr, can } = useAuth();
+  const list = useServerList<{ id: string; invoice_no: string | null; invoice_type: string; status: string; due_date: string; period_start: string | null; period_end: string | null; total: string; outstanding: string; currency: string }>("/invoices", { agreement_id: id });
+  const diff = useData<Difference[]>(`/agreements/${id}/billing-differences`);
+  const [failure, setFailure] = useState("");
+  return <div className="space-y-4">
+    <Notice>{failure}</Notice>
+    {!!diff.data?.length && <Section title="Billing differences" description="The price changed for periods that are already billed." actions={can("invoices", "create") && <Button size="sm" onClick={() => { setFailure(""); apiSend("POST", `/agreements/${id}/billing-differences`).then(() => { diff.reload(); list.reload(); }).catch((e) => setFailure(errorText(e))); }}>{tr("Create the correction")}</Button>}>
+      <DataTable<Difference> rows={diff.data} columns={[{ label: "Invoice", cell: (d) => d.invoice_no ?? "—" }, { label: "Charge", cell: (d) => tr(d.charge_code) }, { label: "Period", cell: (d) => `${fmtDate(d.period_start)} → ${fmtDate(d.period_end)}` }, { label: "Difference", align: "right", cell: (d) => <Money v={d.difference} c={d.currency} /> }]} />
+    </Section>}
+    <Section title="Invoices"><DataTable rows={list.rows} server={list} columns={[
+      { label: "Number", cell: (i) => <Link className="text-primary hover:underline" href={`/invoices/${i.id}`}>{i.invoice_no ?? tr("Draft")}</Link> }, { label: "Type", cell: (i) => tr(i.invoice_type) }, { label: "Period", cell: (i) => (i.period_start ? `${fmtDate(i.period_start)} → ${fmtDate(i.period_end)}` : "—") }, { label: "Due date", cell: (i) => fmtDate(i.due_date) },
+      { label: "Total", align: "right", cell: (i) => <Money v={i.total} c={i.currency} /> }, { label: "Outstanding", align: "right", cell: (i) => <Money v={i.outstanding} c={i.currency} /> }, { label: "Status", cell: (i) => <StatusBadge status={i.status} /> },
+    ]} /></Section>
+  </div>;
+}
+
+function AgreementPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { tr, ts, can, pick, user } = useAuth();
   const router = useRouter();
@@ -62,7 +83,7 @@ export default function AgreementPage({ params }: { params: Promise<{ id: string
   const amendable = a !== null && ["SCHEDULED", "ACTIVE"].includes(a.status) && can("agreements", "update");
   const units = useData<Unit[]>(a && amendable ? `/units?property_id=${a.property_id}&page_size=200` : null);
   const options = useData<Options>(a && amendable && can("agreements", "create") ? `/agreements/options?property_id=${a.property_id}` : null);
-  const [tab, setTab] = useState("overview");
+  const [tab, setTab] = useState(useSearchParams().get("tab") ?? "overview");
   const [dialog, open] = useDialog();
   const [failure, setFailure] = useState("");
   const [msg, setMsg] = useState("");
@@ -114,7 +135,7 @@ export default function AgreementPage({ params }: { params: Promise<{ id: string
         { key: "new_unit_id", label: "New unit", type: "select", required: true, when: is("ADD_UNIT"), options: (units.data ?? []).filter((u) => !own.some((o) => o.value === u.id) && u.status !== "RETIRED").map((u) => ({ value: u.id, label: `${u.code} · ${fmtNumber(u.base_price, 2)} ${u.currency} · ${ts(u.status)}` })) },
         { key: "charge_code", label: "Charge", type: "select", required: true, options: charges, when: is("CHARGE", "END_CHARGE") },
         { key: "amount", label: "New amount", type: "number", required: true, when: is("CHARGE", "ADD_UNIT") },
-        { key: "frequency", label: "Charged", type: "select", required: true, options: FREQUENCIES, when: is("CHARGE", "ADD_UNIT") },
+        { key: "frequency", label: "Charged", type: "select", required: true, options: CHARGE_FREQUENCIES, when: is("CHARGE", "ADD_UNIT") },
         ...(c.proration_method === "DAILY_RATE" ? [{ key: "daily_rate", label: "Daily rate", type: "number" as const, when: is("CHARGE") }] : []),
         { key: "end_date", label: "New end date", type: "date", required: true, when: is("END_DATE") },
         { key: "due_day", label: "Due day of the month", type: "number", required: true, when: is("PAYMENT_TERMS") }, { key: "grace_days", label: "Grace period (days)", type: "number", required: true, when: is("PAYMENT_TERMS") }, { key: "notice_days", label: "Notice period (days)", type: "number", required: true, when: is("PAYMENT_TERMS") },
@@ -134,7 +155,7 @@ export default function AgreementPage({ params }: { params: Promise<{ id: string
   };
 
   const tabs = [{ key: "overview", label: "Overview" }, ...(can("rent_schedules") ? [{ key: "schedule", label: "Rental schedule" }] : []), { key: "versions", label: "Versions and amendments" }, ...(can("inspections") ? [{ key: "movein", label: "Move-in" }] : []),
-    ...(can("documents") ? [{ key: "documents", label: "Documents" }] : []), { key: "history", label: "Approvals" }];
+    ...(can("invoices") ? [{ key: "billing", label: "Invoices" }] : []), ...(can("utilities") ? [{ key: "utilities", label: "Utilities" }] : []), ...(["ACTIVE", "RENEWED", "TERMINATED", "EXPIRED"].includes(a.status) ? [{ key: "end", label: "Renewal and end" }] : []), ...(can("documents") ? [{ key: "documents", label: "Documents" }] : []), { key: "history", label: "Approvals" }];
   const at = FLOW.indexOf(a.status);
   const early = ["DRAFT", "PENDING_APPROVAL"].includes(a.status);
   return (
@@ -179,6 +200,8 @@ export default function AgreementPage({ params }: { params: Promise<{ id: string
         </div>
         <Section title="Contract texts"><Details items={TERM_TEXTS.map(([k, l]): [string, React.ReactNode] => [l, c.terms[k]])} /></Section>
       </div>}
+      {tab === "utilities" && <UtilitiesTab id={id} />}
+      {tab === "end" && <LeaseEndTab key={a.status} a={a} onChange={reload} />}
       {tab === "schedule" && <ScheduleTab key={tick} id={id} />}
       {tab === "versions" && <div className="space-y-4">
         <Section title="Versions" description="A signed version never changes. Its fingerprint proves that.">
@@ -197,6 +220,7 @@ export default function AgreementPage({ params }: { params: Promise<{ id: string
           { label: "Unit", cell: (i) => <Link className="text-primary hover:underline" href={`/inspections/${i.id}`}>{i.unit_code}</Link> }, { label: "Date", cell: (i) => fmtDate(i.scheduled_on) }, { label: "Move-in date", cell: (i) => (i.status === "COMPLETED" ? fmtDate(i.move_in_date) : "—") }, { label: "Status", cell: (i) => <StatusBadge status={i.status} /> },
         ]} />
       </Section>}
+      {tab === "billing" && <BillingTab id={id} />}
       {tab === "documents" && <DocumentsPanel key={tick} entityType="AGREEMENT" entityId={id} />}
       {tab === "history" && <Section title="Approvals"><DataTable rows={a.requests} columns={[
         { label: "Request", cell: (r) => <div><div className="font-medium">{tr(r.request_type)}</div><div className="text-xs text-muted-foreground">{r.reason}</div><ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">{r.history.map((h, i) => <li key={i}>{ts(h.action)} · {h.username} · {fmtDateTime(h.created_at)}{h.comment && ` · ${h.comment}`}</li>)}</ul></div> },
@@ -214,4 +238,8 @@ export default function AgreementPage({ params }: { params: Promise<{ id: string
       </div></Modal>}
     </div>
   );
+}
+
+export default function Page(props: { params: Promise<{ id: string }> }) {
+  return <Suspense fallback={null}><AgreementPage {...props} /></Suspense>;
 }

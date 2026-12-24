@@ -1,7 +1,7 @@
 # Rental Management System (ERMS)
 
-Built from `docs/Rental_Management_System_SRS.docx` (RMS-RENT-SRS-001). **Phase 1 (Foundation) and Phase 2 (Units and Rental Agreements) are built**; see
-[docs/BUILD_PLAN.md](docs/BUILD_PLAN.md) for the phases and [docs/TRACEABILITY.md](docs/TRACEABILITY.md) for each requirement.
+Built from `docs/Rental_Management_System_SRS.docx` (RMS-RENT-SRS-001). **All six phases are built**; see
+[docs/BUILD_PLAN.md](docs/BUILD_PLAN.md) for the phases and what is open before the first real use, and [docs/TRACEABILITY.md](docs/TRACEABILITY.md) for each requirement.
 
 | Part | Technology |
 |---|---|
@@ -47,10 +47,40 @@ The demo exchange rate (4,100) and approval limits are examples. No tax rate is 
 2. **Agreements** → New Agreement: tenants, units, dates, charges, texts. *Submit for approval* holds the units.
 3. The Property Manager approves; discounts, waivers and long terms go to the General Manager or Owner.
 4. *Prepare the document* (English, Khmer or both), then *Record the signature*.
-5. **Deposits and advance rent** → record what the tenant paid. The agreement becomes active on its start date.
-6. **Move-in inspections** → condition, meters, keys, signature of the tenant. Then the unit is Occupied.
+5. The system makes invoices for the deposit and advance rent. Record the payment under **Payments**. The agreement becomes
+   active on its start date.
+6. **Inspections** (move-in) → condition, meters, keys, signature of the tenant. Then the unit is Occupied.
 
-A daily job starts and flags agreements; it runs inside the backend.
+## Every month
+
+1. **Meter readings**: enter or import. **Utilities**: approve the prices, divide shared costs.
+2. **Billing runs**: look at the preview, confirm, issue the invoices.
+3. **Payments**: cashiers open a session, record payments and count the cash at the end. Receipts are printed as A4 or 80 mm.
+4. **Expenses**: record, get approval, pay.
+5. **Accounting**: reconcile the bank, then close the month. **Reports** has 48 reports as PDF, Excel and CSV.
+
+## When a tenant leaves
+
+**Renewals** lists agreements that end soon. Renew, extend, or record the notice; then plan the move-out inspection. The final
+readings, damage and unpaid invoices go into the deposit settlement, which needs approval before the refund is paid.
+
+A daily job creates reminders, late fees and status changes and compares the ledger with the invoices and deposits. It runs
+inside the backend.
+
+## Optional parts
+
+Switch them on under **Settings**, section *Working rules*.
+
+| Part | What to do |
+|---|---|
+| Tenant portal (`/portal`) | Open a tenant → *Portal access* → invite. Only an e-mail address that is on file can be invited |
+| Vehicles and equipment | Add a type and units, then book under **Vehicles and equipment** |
+| Online payment | Set `ONLINE_PAYMENT_PROVIDER=HOSTED` with the address, key and secret of the provider, and choose the bank account in Settings. `SANDBOX` simulates a provider and is refused in production |
+| SMS and Telegram | Set `SMS_GATEWAY_URL`, `SMS_GATEWAY_TOKEN` or `TELEGRAM_BOT_TOKEN`, then choose the channels under **Notifications → Message rules** |
+
+The adapters for online payment, SMS and Telegram were tested with simulated answers only. Each provider has its own format, so
+test with the provider's test account first. The provider reports payments to `/api/v1/payments/online/webhook`, signed with
+`ONLINE_PAYMENT_WEBHOOK_SECRET` (HMAC-SHA256 of the body in `X-Signature`).
 
 ## Production
 
@@ -92,7 +122,8 @@ docker compose exec pg_backup pg_restore --clean --if-exists -d erms_prod /backu
 
 ### Update
 
-Make a backup first. New tables are created when the new version starts:
+Make a backup first. New tables are created when the new version starts. Phases 2 to 6 only add tables, so an older database
+works after the update:
 
 ```bash
 docker compose up --build -d
@@ -126,7 +157,7 @@ Messages (invitation and reset links) are written to `backend/outbox/`.
 ## Checks
 
 ```bash
-cd backend && .venv\Scripts\python -m pytest -q      # SQLite; three tests need PostgreSQL
+cd backend && .venv\Scripts\python -m pytest -q      # SQLite, about 10 minutes; three tests need PostgreSQL
 cd frontend && npx tsc --noEmit
 cd frontend && node scripts/check-i18n.mjs           # texts without a Khmer translation
 cd frontend && npx next build

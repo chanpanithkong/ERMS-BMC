@@ -4,12 +4,13 @@ import unicodedata
 import uuid
 from datetime import date
 from typing import Any, Dict, Iterable, List, Optional
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import CurrentUser
 from app.core.security import blind_index
 from app.models.agreement import BLOCKING, AgreementTenant, RentalAgreement
+from app.models.billing import OPEN_INVOICE, AdvanceRent, Invoice, SecurityDeposit, TenantCredit
 from app.models.org import Branch
 from app.models.property import Property
 from app.models.tenant import Tenant, TenantContact, TenantIdentification
@@ -81,10 +82,18 @@ async def find_duplicates(
 
 
 async def open_obligations(db: AsyncSession, tenant_id: uuid.UUID) -> List[str]:
-    """BR-TEN-003: reasons why a tenant cannot be deactivated. Balances and deposits (Phase 3) add theirs here."""
+    """BR-TEN-003: reasons why a tenant cannot be deactivated."""
     q = (select(RentalAgreement.agreement_no, RentalAgreement.status).join(AgreementTenant, AgreementTenant.agreement_id == RentalAgreement.id)
          .where(AgreementTenant.tenant_id == tenant_id, RentalAgreement.status.in_(BLOCKING)))
-    return [f"Agreement {no or ''} ({status})".replace("  ", " ") for no, status in (await db.execute(q)).all()]
+    out = [f"Agreement {no or ''} ({status})".replace("  ", " ") for no, status in (await db.execute(q)).all()]
+    for what, stmt in (
+        ("Unpaid invoices", select(Invoice.currency, func.sum(Invoice.outstanding)).where(Invoice.tenant_id == tenant_id, Invoice.status.in_(OPEN_INVOICE)).group_by(Invoice.currency)),
+        ("Deposit held", select(SecurityDeposit.currency, func.sum(SecurityDeposit.balance)).where(SecurityDeposit.tenant_id == tenant_id, SecurityDeposit.balance > 0).group_by(SecurityDeposit.currency)),
+        ("Tenant credit", select(TenantCredit.currency, func.sum(TenantCredit.remaining)).where(TenantCredit.tenant_id == tenant_id, TenantCredit.remaining > 0).group_by(TenantCredit.currency)),
+        ("Advance rent", select(AdvanceRent.currency, func.sum(AdvanceRent.balance)).where(AdvanceRent.tenant_id == tenant_id, AdvanceRent.balance > 0).group_by(AdvanceRent.currency)),
+    ):
+        out += [f"{what}: {x} {c}" for c, x in (await db.execute(stmt)).all() if x]
+    return out
 
 
 def tenant_filter(cu: CurrentUser):

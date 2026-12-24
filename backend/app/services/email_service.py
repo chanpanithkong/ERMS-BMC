@@ -23,18 +23,23 @@ def _smtp_send(to: str, subject: str, body: str) -> None:
         smtp.send_message(msg)
 
 
-async def send_email(to: str, subject: str, body: str) -> str:
-    """Returns EMAIL, OUTBOX or FAILED. A mail problem never breaks the calling request."""
+def deliver_email(to: str, subject: str, body: str) -> str:
+    """Sends one message or raises. Returns EMAIL, or OUTBOX when no mail server is set."""
     s = get_settings()
     if s.SMTP_HOST:
-        try:
-            await asyncio.to_thread(_smtp_send, to, subject, body)
-            return "EMAIL"
-        except Exception as exc:
-            logger.error("E-mail delivery failed: %s", type(exc).__name__)
-            return "FAILED"
+        _smtp_send(to, subject, body)
+        return "EMAIL"
     folder = Path(s.OUTBOX_DIR)
     folder.mkdir(parents=True, exist_ok=True)
     name = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f") + ".txt"
     (folder / name).write_text(f"To: {to}\nSubject: {subject}\n\n{body}\n", encoding="utf-8")
     return "OUTBOX"
+
+
+async def send_email(to: str, subject: str, body: str) -> str:
+    """Returns EMAIL, OUTBOX or FAILED. A mail problem never breaks the calling request."""
+    try:
+        return await asyncio.to_thread(deliver_email, to, subject, body)
+    except Exception as exc:
+        logger.error("E-mail delivery failed: %s", type(exc).__name__)
+        return "FAILED"

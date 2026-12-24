@@ -9,7 +9,7 @@ import { Badge, Button, Input, PageHeader, Select } from "@/components/ui";
 import { apiSend } from "@/lib/api";
 import { fmtDate, today } from "@/lib/format";
 
-interface Row { id: string; unit_code: string; property_code: string; agreement_no: string | null; tenant_en: string | null; tenant_km: string | null; scheduled_on: string; scheduled_time: string | null; inspector: string | null; inspector_en: string | null; inspector_km: string | null; status: string; agreement_status: string }
+interface Row { inspection_type: string; id: string; unit_code: string; property_code: string; agreement_no: string | null; tenant_en: string | null; tenant_km: string | null; scheduled_on: string; scheduled_time: string | null; inspector: string | null; inspector_en: string | null; inspector_km: string | null; status: string; agreement_status: string }
 interface Planning { units: { agreement_id: string; unit_id: string; agreement_no: string; unit_code: string; tenant_en: string | null; tenant_km: string | null; start_date: string }[]; inspectors: { id: string; name_en: string; name_km: string | null }[] }
 
 function Inspections() {
@@ -18,23 +18,26 @@ function Inspections() {
   const params = useSearchParams();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
+  const [kind, setKind] = useState("");
   const [mine, setMine] = useState(false);
   const [creating, setCreating] = useState(false);
-  const list = useServerList<Row>("/inspections", { q, status, mine: mine || "", branch_id: activeBranchId });
+  const list = useServerList<Row>("/inspections", { q, status, inspection_type: kind, mine: mine || "", branch_id: activeBranchId });
   const planning = useData<Planning>(can("inspections", "create") ? "/inspections/planning" : null);
   useEffect(() => { if (params.get("create") === "1") setCreating(true); }, [params]);
   return (
     <div className="space-y-5">
-      <PageHeader title="Move-in inspections" subtitle="Condition, meter readings and keys at the handover of a unit" icon={ClipboardCheck}
+      <PageHeader title="Inspections" subtitle="Condition, meter readings and keys when a unit is handed over or returned" icon={ClipboardCheck}
         action={can("inspections", "create") && <Button onClick={() => setCreating(true)}><Plus className="size-4" /> {tr("Plan a move-in")}</Button>} />
       <ListCard>
         <FilterBar>
           <Input aria-label={tr("Search")} placeholder="Search number, tenant or unit..." value={q} onChange={(e) => setQ(e.target.value)} />
+          <Select aria-label={tr("Type")} value={kind} onChange={(e) => setKind(e.target.value)}><option value="">All types</option>{["MOVE_IN", "MOVE_OUT", "ROUTINE"].map((s) => <option key={s} value={s}>{s}</option>)}</Select>
           <Select aria-label={tr("Status")} value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{["SCHEDULED", "IN_PROGRESS", "COMPLETED", "CANCELLED"].map((s) => <option key={s} value={s}>{s}</option>)}</Select>
           <label className="flex items-center gap-2 text-sm khmer-safe"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> {tr("Only mine")}</label>
         </FilterBar>
         <DataTable<Row> rows={list.rows} server={list} onRow={(i) => router.push(`/inspections/${i.id}`)} columns={[
           { label: "Date", sort: "scheduled_on", cell: (i) => <span className="whitespace-nowrap tabular-nums">{fmtDate(i.scheduled_on)} {i.scheduled_time}</span> },
+          { label: "Type", cell: (i) => tr(i.inspection_type) },
           { label: "Unit", cell: (i) => <div className="font-medium">{i.unit_code}<div className="text-xs font-normal text-muted-foreground">{i.property_code}</div></div> },
           { label: "Tenant", cell: (i) => <div>{pick(i.tenant_en ?? "—", i.tenant_km)}<div className="text-xs text-muted-foreground">{i.agreement_no}</div></div> },
           { label: "Inspector", cell: (i) => (i.inspector ? pick(i.inspector_en ?? "", i.inspector_km) : "—") },

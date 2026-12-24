@@ -26,7 +26,7 @@ export interface Options { defaults: Values | null; charges: { code: string; nam
 /** The free texts of a contract: [key, label]. */
 export const TERM_TEXTS: [string, string][] = [
   ["renewal_terms", "Renewal"], ["escalation_terms", "Rent increases (text)"], ["utility_arrangements", "Water, electricity and services"], ["maintenance_responsibilities", "Maintenance"],
-  ["service_charges", "Service charges"], ["tax_treatment", "Tax treatment"], ["fit_out", "Fit-out"], ["no_deposit_reason", "Reason if there is no deposit"], ["other_terms", "Other terms"],
+  ["service_charges", "Service charges"], ["tax_treatment", "Tax treatment"], ["fit_out", "Fit-out"], ["early_termination", "Early termination"], ["no_deposit_reason", "Reason if there is no deposit"], ["other_terms", "Other terms"],
 ];
 
 export const addDays = (iso: string, days: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);

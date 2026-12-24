@@ -10,8 +10,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 FREQUENCIES = ("DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "ANNUAL")
-MONTHS = {"MONTHLY": 1, "QUARTERLY": 3, "ANNUAL": 12}
-PER_YEAR = {"DAILY": Decimal(365), "WEEKLY": Decimal(365) / 7, "MONTHLY": Decimal(12), "QUARTERLY": Decimal(4), "ANNUAL": Decimal(1)}
+CUSTOM = {f"MONTHS_{n}": n for n in range(2, 61) if n not in (3, 12)}  # custom contractual periods (FR-PRC-001)
+MONTHS = {"MONTHLY": 1, "QUARTERLY": 3, "ANNUAL": 12, **CUSTOM}
+PER_YEAR = {"DAILY": Decimal(365), "WEEKLY": Decimal(365) / 7, "MONTHLY": Decimal(12), "QUARTERLY": Decimal(4), "ANNUAL": Decimal(1),
+            **{k: Decimal(12) / n for k, n in CUSTOM.items()}}
 ONE_DAY = timedelta(days=1)
 
 
@@ -203,4 +205,4 @@ def overlapping(lines: Iterable[Line]) -> bool:
 
 
 def yearly(amount: Decimal, frequency: str) -> Decimal:
-    return amount * PER_YEAR[frequency]
+    return (amount * PER_YEAR[frequency]).quantize(Decimal("0.0001"))

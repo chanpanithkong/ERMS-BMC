@@ -40,9 +40,13 @@ export interface PublicSettings {
   collect_gender: boolean;
   collect_date_of_birth: boolean;
   max_upload_mb: number;
+  assets_enabled: boolean;
+  portal_enabled: boolean;
 }
 
-export const PUBLIC_PATHS = ["/login", "/reset-password", "/activate"];
+const PUBLIC_PATHS = ["/login", "/reset-password", "/activate"];
+/** Pages without a staff session. The tenant portal has its own. */
+export const isPublic = (path: string) => PUBLIC_PATHS.includes(path) || path === "/portal" || path.startsWith("/portal/");
 
 interface AuthContextValue {
   user: UserProfile | null;
@@ -143,7 +147,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // A page load has no access token yet: the session cookie gives a new one.
   useEffect(() => {
     const restore = async () => {
-      if (!PUBLIC_PATHS.includes(window.location.pathname) && (await refreshSession())) {
+      if (!isPublic(window.location.pathname) && (await refreshSession())) {
         await refreshProfile().catch(() => undefined);
       }
       setLoading(false);
@@ -155,7 +159,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [refreshProfile]);
 
   useEffect(() => {
-    if (!loading && !user && !PUBLIC_PATHS.includes(pathname)) router.replace("/login");
+    if (!loading && !user && !isPublic(pathname)) router.replace("/login");
     if (user?.mfa_setup_required && pathname !== "/account") router.replace("/account");
   }, [loading, user, pathname, router]);
 

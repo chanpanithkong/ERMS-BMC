@@ -15,6 +15,7 @@ from app.core.exceptions import conflict, forbidden, not_found, unprocessable
 from app.core.security import blind_index, decrypt_text, encrypt_text, mask_number
 from app.models.auth import User
 from app.models.base import as_utc
+from app.models.billing import Invoice, Payment, SecurityDeposit
 from app.models.org import Branch, Company
 from app.models.agreement import AgreementTenant, AgreementUnit, RentalAgreement
 from app.models.property import Property
@@ -374,7 +375,7 @@ async def change_status(tenant_id: uuid.UUID, payload: StatusBody, cu: CurrentUs
 
 @router.get("/{tenant_id}/history")
 async def tenant_history(tenant_id: uuid.UUID, cu: CurrentUser = Depends(require_permission("tenants", "view")), db: AsyncSession = Depends(get_db)):
-    """FR-TEN-010. Invoices, payments and deposits follow in Phase 3."""
+    """FR-TEN-010, each part only for who may see it."""
     await scoped_tenant(db, cu, tenant_id)
     out = []
     if cu.has_permission("agreements", "view"):
@@ -386,7 +387,18 @@ async def tenant_history(tenant_id: uuid.UUID, cu: CurrentUser = Depends(require
             units.setdefault(aid, []).append(code)
         out = [{"id": str(a.id), "agreement_no": a.agreement_no, "agreement_type": a.agreement_type, "status": a.status, "role": role, "property_code": p.code, "units": units.get(a.id, []),
                 "start_date": a.start_date.isoformat(), "end_date": a.end_date.isoformat() if a.end_date else None} for a, role, p in found]
-    return ok({"agreements": out, "invoices": [], "payments": [], "deposits": []})
+    mine = select(Property.id).where(cu.property_filter())
+
+    async def last(model, module: str, columns: tuple[str, ...], order) -> list:
+        if not cu.has_permission(module, "view"):
+            return []
+        rows = (await db.execute(select(model).where(model.tenant_id == tenant_id, model.property_id.in_(mine)).order_by(order.desc()).limit(50))).scalars()
+        return [{k: v for k, v in row(r).items() if k in columns} for r in rows]
+
+    return ok({"agreements": out,
+               "invoices": await last(Invoice, "invoices", ("id", "invoice_no", "invoice_type", "status", "issue_date", "due_date", "total", "outstanding", "currency"), Invoice.created_at),
+               "payments": await last(Payment, "payments", ("id", "payment_no", "payment_date", "method", "amount", "currency", "status"), Payment.created_at),
+               "deposits": await last(SecurityDeposit, "deposits", ("id", "agreement_id", "required", "balance", "currency", "status"), SecurityDeposit.created_at)})
 
 
 # ---------------------------------------------------------------------------------- contacts, addresses, IDs, relationships, notes

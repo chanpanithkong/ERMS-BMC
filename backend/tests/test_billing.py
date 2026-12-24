@@ -2,7 +2,7 @@
 from datetime import date
 from decimal import Decimal as D
 
-from app.services.billing import Line, bills, build_lines, due_date, overlapping, periods
+from app.services.billing import Line, bills, build_lines, due_date, overlapping, periods, yearly
 
 
 def run(lines, start, anchor="CALENDAR", method="ACTUAL_DAYS", due=5, **kw):
@@ -65,6 +65,14 @@ def test_quarterly_and_first_due_date():
     assert (b[0].period_start, b[0].period_end, b[0].total) == (date(2027, 2, 1), date(2027, 3, 31), D("1966.67"))  # 59 of 90 days
     assert b[0].due_date == date(2027, 2, 1)  # never before the charge begins
     assert (b[1].total, b[1].due_date) == (D("3000.00"), date(2027, 4, 5))
+
+
+def test_custom_periods():  # AT-PRC-101
+    b = run([rent("3600", date(2027, 1, 1), date(2028, 6, 30), "MONTHS_6")], date(2027, 1, 1))
+    assert [(x.period_start, x.total) for x in b] == [(date(2027, 1, 1), D("3600.00")), (date(2027, 7, 1), D("3600.00")), (date(2028, 1, 1), D("3600.00"))]
+    b = run([rent("3500", date(2027, 11, 15), frequency="MONTHS_7")], date(2027, 11, 15), "ANNIVERSARY")
+    assert (b[0].period_end, b[1].period_start, b[1].total) == (date(2028, 6, 14), date(2028, 6, 15), D("3500.00"))
+    assert yearly(D("4200"), "MONTHS_7") == yearly(D("600"), "MONTHLY")
 
 
 def test_promotion_and_rent_free_lines():

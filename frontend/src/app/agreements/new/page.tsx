@@ -7,7 +7,7 @@ import { useAuth } from "@/components/auth-provider";
 import { AssessmentNotices, BillsTable, LinesTable } from "@/components/agreement-parts";
 import { addDays, type Agreement, type Assessment, type Bill, type Line, type Options, type Party, TERM_TEXTS } from "@/components/agreement-types";
 import { DataTable, type Field, FieldInput, Notice, StatusBadge, Tabs, useData, useServerList, type Values } from "@/components/form";
-import { choices, FREQUENCIES, type PropertyOption, type Unit } from "@/components/unit-fields";
+import { choices, CHARGE_FREQUENCIES, type PropertyOption, type Unit } from "@/components/unit-fields";
 import { Button, Input, PageHeader, Section } from "@/components/ui";
 import { apiFetch, apiSend, ApiError, errorText } from "@/lib/api";
 import { fmtNumber, today } from "@/lib/format";
@@ -206,7 +206,7 @@ function Wizard() {
 
       {step === "money" && <>
         <Rows title="Charges" hint="Leave the dates empty for the whole agreement." rows={v.charges} onChange={(charges) => set({ charges })} blank={() => ({ unit_id: v.units[0]?.unit_id, charge_code: "SERVICE", frequency: "MONTHLY" })} fields={[
-          { key: "charge_code", label: "Charge", type: "select", required: true, options: chargeOptions }, unitField, { key: "amount", label: "Amount", type: "number", required: true }, { key: "frequency", label: "Charged", type: "select", required: true, options: FREQUENCIES },
+          { key: "charge_code", label: "Charge", type: "select", required: true, options: chargeOptions }, unitField, { key: "amount", label: "Amount", type: "number", required: true }, { key: "frequency", label: "Charged", type: "select", required: true, options: CHARGE_FREQUENCIES },
           { key: "start", label: "From", type: "date" }, { key: "end", label: "To", type: "date" }, ...((v.proration_method ?? defaults?.proration_method) === "DAILY_RATE" ? [{ key: "daily_rate", label: "Daily rate", type: "number" as const }] : []),
           ...(options.data?.tax_codes.length ? [{ key: "tax_code_id", label: "Tax code", type: "select" as const, options: options.data.tax_codes.map((t) => ({ value: t.id, label: `${t.code} · ${pick(t.name_en, t.name_km)}` })) }] : []),
         ]} />

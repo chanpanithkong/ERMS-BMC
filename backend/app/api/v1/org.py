@@ -3,7 +3,7 @@ import re
 import uuid
 from datetime import date
 from decimal import Decimal
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
 from fastapi import APIRouter, Depends, Request
 from pydantic import EmailStr, Field, model_validator
 from sqlalchemy import func, select, update
@@ -18,8 +18,10 @@ from app.models.org import (
 )
 from app.models.property import Property
 from app.schemas.common import Address, Code, Phone, StrictModel, ok
-from app.services.common import apply_changes, assert_transition, audit, check_version, deny_as_missing, get_system_settings, row
+from app.services.common import apply_changes, assert_transition, audit, check_version, deny_as_missing, get_system_settings, json_safe, row
 from app.services.numbering import create_default_sequences, render, validate_pattern
+from app.services.options import all_options, option, set_option
+from app.services.posting import ensure_accounts
 
 router = APIRouter(tags=["Organisation & Configuration"])
 Cur = Field(..., pattern=r"^[A-Z]{3}$")
@@ -217,6 +219,7 @@ async def create_company(payload: CompanyCreate, cu: CurrentUser = Depends(requi
     db.add_all(UserPropertyAccess(user_id=uid, scope_type="COMPANY", scope_id=c.id) for uid in members)
     db.add(RentalTermDefault(company_id=c.id, created_by=cu.id))
     await create_default_sequences(db, c.id, cu.id)
+    await ensure_accounts(db, c.id)
     await audit(db, cu, "company.created", "Company", c.id, new=payload.model_dump())
     await db.commit()
     return ok(row(c))
@@ -531,7 +534,7 @@ async def public_settings(cu: CurrentUser = Depends(get_current_user), db: Async
         "company_name_km": (company.trading_name_km or company.legal_name_km) if company else None,
         "exchange_rate_khr": str(rate.rate) if rate else None, "exchange_rate_date": rate.effective_date.isoformat() if rate else None,
         "default_lang": s.default_lang, "date_format": s.date_format, "number_format": s.number_format, "timezone": s.timezone,
-        "collect_gender": s.collect_gender, "collect_date_of_birth": s.collect_date_of_birth, "max_upload_mb": s.max_upload_mb,
+        "collect_gender": s.collect_gender, "collect_date_of_birth": s.collect_date_of_birth, "max_upload_mb": s.max_upload_mb, "assets_enabled": bool(await option(db, "assets_enabled")), "portal_enabled": bool(await option(db, "portal_enabled")),
     })
 
 
@@ -554,3 +557,35 @@ async def update_settings(payload: SettingsUpdate, cu: CurrentUser = Depends(req
     await audit(db, cu, "settings.updated", "SystemSetting", s.id, old=old, new=new)
     await db.commit()
     return ok(row(s))
+
+
+# ------------------------------------------------------------------------------- working rules
+class OptionsBody(StrictModel):
+    """Only what is sent changes."""
+
+    reading_high_factor: Decimal = Field(default=None, gt=1, le=100)
+    reading_average_periods: int = Field(default=None, ge=1, le=24)
+    cost_overrun_pct: Decimal = Field(default=None, ge=0, le=100)
+    emergency_approval_hours: int = Field(default=None, ge=1, le=168)
+    renewal_alert_days: List[Annotated[int, Field(ge=1, le=366)]] = Field(default=None, min_length=1, max_length=6)
+    separate_utility_invoice: List[uuid.UUID] = Field(default=None, max_length=1000)
+    credit_unused_rent: bool = Field(default=None)
+    over_budget: Literal["WARN", "ESCALATE"] = Field(default=None)
+    portal_enabled: bool = Field(default=None)
+    assets_enabled: bool = Field(default=None)
+    online_payment_bank_account: Optional[uuid.UUID] = None
+
+
+@router.get("/settings/options")
+async def get_options(cu: CurrentUser = Depends(require_permission("settings", "view")), db: AsyncSession = Depends(get_db)):
+    return ok(await all_options(db))
+
+
+@router.put("/settings/options")
+async def change_options(payload: OptionsBody, cu: CurrentUser = Depends(require_permission("settings", "update")), db: AsyncSession = Depends(get_db)):
+    old, new = await all_options(db), json_safe(payload.model_dump(exclude_unset=True))
+    for k, v in new.items():
+        await set_option(db, k, v, cu.id)
+    await audit(db, cu, "settings.options_changed", "AppOption", None, old={k: old[k] for k in new}, new=new)
+    await db.commit()
+    return ok(await all_options(db))

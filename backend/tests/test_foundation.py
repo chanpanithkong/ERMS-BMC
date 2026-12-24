@@ -20,7 +20,9 @@ async def test_health(client):
 
 async def test_every_endpoint_needs_sign_in(client):
     """NFR-SEC-002: a new endpoint without a permission dependency fails here."""
-    public = {"/auth/login", "/auth/refresh", "/auth/password-reset", "/auth/password-reset/confirm", "/auth/activate", "/documents/content/{token}"}
+    public = {"/auth/login", "/auth/refresh", "/auth/password-reset", "/auth/password-reset/confirm", "/auth/activate", "/documents/content/{token}",
+              "/portal/auth/login", "/portal/auth/forgot", "/portal/auth/password",  # the portal has its own sign-in
+              "/payments/online/webhook", "/notification-rules/delivery-report"}  # signed by the provider
     checked = 0
     for route in ROUTES:
         if route.path in public:
@@ -45,7 +47,7 @@ async def test_permission_keys_exist():
                 cells = dict(zip(d.call.__code__.co_freevars, (c.cell_contents for c in d.call.__closure__)))
                 used.add((cells["module"], f"can_{cells['action']}"))
     assert used and {m for m, _ in used} <= set(MODULES)
-    flags = {"can_view": "V", "can_create": "C", "can_update": "U", "can_delete": "D", "can_approve": "A", "can_reject": "J", "can_export": "E"}
+    flags = {"can_view": "V", "can_create": "C", "can_update": "U", "can_delete": "D", "can_approve": "A", "can_reject": "J", "can_export": "E", "can_process": "P", "can_reverse": "R", "can_cancel": "X", "can_manage": "M"}
     for module, flag in used:
         assert any(flags[flag] in m.get(module, "") for m in DEFAULT_RBAC_MATRIX.values()), f"No role holds {module}.{flag}"
 

@@ -6,6 +6,7 @@ import pytest
 from app.core.database import AsyncSessionLocal
 from app.models.org import Branch, Company
 from app.services.numbering import next_number
+from app.services.numbering import DOC_TYPES
 from tests.conftest import As, code, new_user, property_id
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -31,7 +32,7 @@ async def test_new_company_is_ready_to_use():
     owner = await As.user("owner")
     c = (await owner.post("/companies", {"code": "second", "legal_name_en": "Second Co"}, 201)).json()["data"]
     assert c["code"] == "SECOND"
-    assert len(await owner.get(f"/settings/sequences?company_id={c['id']}")) == 8
+    assert len(await owner.get(f"/settings/sequences?company_id={c['id']}")) == len(DOC_TYPES)
     assert "SECOND" not in {x["code"] for x in await (await As.user("gm")).get("/companies")}
     assert code(await owner.post("/companies", {"code": "SECOND", "legal_name_en": "Again"}, 409)) == "DUPLICATE_CODE"
 

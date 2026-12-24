@@ -2,10 +2,13 @@
 
 import React, { use, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { DoorOpen, Pencil, Plus } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { DocumentsPanel } from "@/components/documents-panel";
-import { DataTable, Details, type Field, Notice, REASON, StatusBadge, Tabs, useData, useDialog } from "@/components/form";
+import { Money } from "@/components/finance";
+import { DataTable, Details, type Field, Notice, REASON, StatusBadge, Tabs, useData, useDialog, useServerList } from "@/components/form";
+import { type Ticket } from "@/components/maintenance";
 import { type Attribute, choices, type Unit, unitBody, unitValues, useUnitFields } from "@/components/unit-fields";
 import { Button, PageHeader, Section } from "@/components/ui";
 import { apiSend } from "@/lib/api";
@@ -23,6 +26,15 @@ const ITEM: Field[] = [
   { key: "name_en", label: "Name (EN)", required: true }, { key: "name_km", label: "Name (KM)" }, { key: "quantity", label: "Quantity", type: "number", required: true },
   { key: "condition", label: "Condition", type: "select", required: true, options: choices("GOOD", "FAIR", "DAMAGED", "MISSING") }, { key: "serial_no", label: "Serial no." }, { key: "notes", label: "Notes", type: "textarea" },
 ];
+
+function UnitMaintenance({ id }: { id: string }) {
+  const router = useRouter();
+  const list = useServerList<Ticket>("/maintenance/requests", { unit_id: id });
+  return <Section title="Maintenance"><DataTable<Ticket> rows={list.rows} server={list} onRow={(r) => router.push(`/maintenance/${r.id}`)} columns={[
+    { label: "Date", cell: (r) => fmtDate(r.created_at) }, { label: "Number", cell: (r) => <span className="font-mono text-xs">{r.request_no}</span> }, { label: "Request", cell: (r) => r.title },
+    { label: "Approved cost", align: "right", cell: (r) => (r.approved_cost ? <Money v={r.approved_cost} c={r.currency} /> : "—") }, { label: "Status", cell: (r) => <StatusBadge status={r.status} /> },
+  ]} /></Section>;
+}
 
 export default function UnitPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -44,7 +56,7 @@ export default function UnitPage({ params }: { params: Promise<{ id: string }> }
   const letNow = u.agreements?.some((a) => a.status === "ACTIVE") && u.inspections?.some((i) => i.status === "COMPLETED");
   const saveItem = (i?: Item) => open({ title: i ? "Edit item" : "New item", fields: ITEM, initial: i ?? { quantity: "1", condition: "GOOD" }, onSubmit: async (v) => { await apiSend(i ? "PUT" : "POST", `/units/${id}/inventory${i ? `/${i.id}` : ""}`, v); reload(); } });
   const tabs = [{ key: "overview", label: "Overview" }, { key: "prices", label: "Price history" }, { key: "status", label: "Status history" }, { key: "inventory", label: "Inventory" },
-    ...(u.agreements ? [{ key: "agreements", label: "Agreements" }] : []), ...(u.inspections ? [{ key: "inspections", label: "Move-in inspections" }] : []), ...(can("documents") ? [{ key: "documents", label: "Photos and documents" }] : [])];
+    ...(u.agreements ? [{ key: "agreements", label: "Agreements" }] : []), ...(u.inspections ? [{ key: "inspections", label: "Inspections" }] : []), ...(can("maintenance") ? [{ key: "maintenance", label: "Maintenance" }] : []), ...(can("documents") ? [{ key: "documents", label: "Photos and documents" }] : [])];
   return (
     <div className="space-y-5">
       {dialog}
@@ -89,9 +101,10 @@ export default function UnitPage({ params }: { params: Promise<{ id: string }> }
         { label: "Number", cell: (a) => <Link className="text-primary hover:underline" href={`/agreements/${a.id}`}>{a.agreement_no ?? tr("Draft")}</Link> }, { label: "Tenant", cell: (a) => pick(a.tenant_en ?? "—", a.tenant_km) },
         { label: "Period", cell: (a) => `${fmtDate(a.start)} → ${a.end ? fmtDate(a.end) : tr("no fixed end")}` }, { label: "Status", cell: (a) => <StatusBadge status={a.status} /> },
       ]} /></Section>}
-      {tab === "inspections" && <Section title="Move-in inspections"><DataTable rows={u.inspections ?? []} columns={[
+      {tab === "inspections" && <Section title="Inspections"><DataTable rows={u.inspections ?? []} columns={[
         { label: "Date", cell: (i) => <Link className="text-primary hover:underline" href={`/inspections/${i.id}`}>{fmtDate(i.scheduled_on)}</Link> }, { label: "Move-in date", cell: (i) => i.status === "COMPLETED" ? fmtDate(i.move_in_date) : "—" }, { label: "Status", cell: (i) => <StatusBadge status={i.status} /> },
       ]} /></Section>}
+      {tab === "maintenance" && <UnitMaintenance id={id} />}
       {tab === "documents" && <DocumentsPanel entityType="UNIT" entityId={id} />}
     </div>
   );

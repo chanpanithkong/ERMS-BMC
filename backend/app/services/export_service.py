@@ -3,7 +3,7 @@ import os
 import re
 from datetime import datetime
 from html import escape
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 from fpdf import FPDF
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -184,17 +184,26 @@ def render_excel_workbook(
     return buf.read()
 
 
-# A document is a list of blocks: ("title"|"heading"|"text", str), ("table", headers, rows), ("signatures", [labels])
+# A document is a list of blocks: ("title"|"heading"|"text", str), ("table", headers, rows, {widths, right}),
+# ("facts"|"totals", [(label, value)]), ("signatures", [labels])
 Block = tuple
+PAGES = {"A4": "A4", "A4L": "A4 landscape", "80MM": "80mm 297mm"}
 
 
-def _blocks_html(blocks: List[Block], footer: str, watermark: str) -> str:
+def _blocks_html(blocks: List[Block], footer: str, watermark: str, size: str = "A4") -> str:
     parts = []
     for b in blocks:
         if b[0] == "table":
-            head = "".join(f"<th>{escape(str(h))}</th>" for h in b[1])
-            body = "".join("<tr>" + "".join(f"<td>{escape(str(c))}</td>" for c in r) + "</tr>" for r in b[2])
-            parts.append(f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>")
+            style = b[3] if len(b) > 3 else {}
+            side = [" class='r'" if i in style.get("right", ()) else "" for i in range(len(b[1]))]
+            cols = "<colgroup>" + "".join(f"<col style='width:{w}%'>" for w in style["widths"]) + "</colgroup>" if style.get("widths") else ""
+            head = "".join(f"<th{side[i]}>{escape(str(h))}</th>" for i, h in enumerate(b[1]))
+            body = "".join("<tr>" + "".join(f"<td{side[i]}>{escape(str(c))}</td>" for i, c in enumerate(r)) + "</tr>" for r in b[2])
+            parts.append(f"<table>{cols}<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>")
+        elif b[0] == "facts":
+            parts.append("<div class='facts'>" + "".join(f"<div><b>{escape(k)}:</b> {escape(v)}</div>" for k, v in b[1]) + "</div>")
+        elif b[0] == "totals":
+            parts.append("<div class='totals'>" + "".join(f"<div><span>{escape(k)}</span><span>{escape(v)}</span></div>" for k, v in b[1]) + "</div>")
         elif b[0] == "signatures":
             parts.append("<div class='signs'>" + "".join(f"<div><div class='line'></div>{escape(x)}</div>" for x in b[1]) + "</div>")
         else:
@@ -203,25 +212,28 @@ def _blocks_html(blocks: List[Block], footer: str, watermark: str) -> str:
     mark = f"<div class='mark'>{escape(watermark)}</div>" if watermark else ""
     footer_css = re.sub(r'[<>\\]', '', footer).replace('"', "").replace("\n", " ")
     return f"""<html><head><meta charset="utf-8"><style>
-    @page {{ size: A4; margin: 18mm 16mm 20mm; @bottom-left {{ content: "{footer_css}"; font: 8px 'Noto Sans Khmer', sans-serif; color: #64748b; }} @bottom-right {{ content: counter(page) " / " counter(pages); font-size: 8px; color: #64748b; }} }}
+    @page {{ size: {PAGES[size]}; margin: {'4mm' if size == '80MM' else '18mm 16mm 20mm'}; @bottom-left {{ content: "{footer_css}"; font: 8px 'Noto Sans Khmer', sans-serif; color: #64748b; }} @bottom-right {{ content: counter(page) " / " counter(pages); font-size: 8px; color: #64748b; }} }}
     body {{ font-family: 'Noto Sans Khmer', 'Inter', sans-serif; font-size: 10.5px; line-height: 1.7; color: #1e293b; }}
     h1 {{ font-size: 17px; text-align: center; margin: 0 0 10px; }} h2 {{ font-size: 12px; margin: 12px 0 2px; break-after: avoid; }} p {{ margin: 3px 0; white-space: pre-wrap; }}
     table {{ width: 100%; border-collapse: collapse; margin: 6px 0; }} th, td {{ border: 1px solid #cbd5e1; padding: 4px 6px; text-align: left; }} th {{ background: #f1f5f9; }} tr {{ break-inside: avoid; }}
+    .r {{ text-align: right; }} .facts {{ columns: {1 if size == '80MM' else 2}; margin: 6px 0; }} .totals {{ margin: 6px 0 6px auto; width: {'100%' if size == '80MM' else '60%'}; }} .totals > div {{ display: flex; justify-content: space-between; padding: 2px 0; border-bottom: 1px solid #e2e8f0; }}
     .signs {{ display: flex; gap: 40px; margin-top: 60px; break-inside: avoid; }} .signs > div {{ flex: 1; text-align: center; }} .line {{ border-top: 1px solid #334155; margin-bottom: 4px; }}
     .mark {{ position: fixed; top: 45%; left: 0; right: 0; text-align: center; font-size: 60px; color: #e2e8f0; transform: rotate(-30deg); z-index: -1; }}
     </style></head><body>{mark}{''.join(parts)}</body></html>"""
 
 
-def render_blocks_pdf(blocks: List[Block], footer: str = "", watermark: str = "") -> bytes:
-    """A4 text document (agreements, inspection reports). WeasyPrint when installed, else fpdf2 with text shaping for Khmer."""
+def render_blocks_pdf(blocks: List[Block], footer: str = "", watermark: str = "", size: str = "A4") -> bytes:
+    """A4 (A4L: landscape) text document (agreements, inspection reports, reports). WeasyPrint when installed, else fpdf2 with text shaping for Khmer."""
     try:
         import weasyprint  # type: ignore
     except Exception:  # not installed, or its system libraries are missing
         weasyprint = None
     if weasyprint:
-        return weasyprint.HTML(string=_blocks_html(blocks, footer, watermark)).write_pdf()
+        return weasyprint.HTML(string=_blocks_html(blocks, footer, watermark, size)).write_pdf()
 
-    pdf, font = _create_fpdf("P", "A4")
+    narrow = size == "80MM"
+    pdf, font = _create_fpdf("L" if size == "A4L" else "P", (80, 297) if narrow else "A4")
+
     def shape(*values: str) -> None:
         """Name the script: a line that starts with Latin text or a digit would otherwise lose its Khmer subscripts."""
         if font != "Helvetica":
@@ -235,7 +247,7 @@ def render_blocks_pdf(blocks: List[Block], footer: str = "", watermark: str = ""
         shape(value)
         return _write_text(pdf, font, str(value))
 
-    pdf.set_margins(16, 16, 16)
+    pdf.set_margins(4, 5, 4) if narrow else pdf.set_margins(16, 16, 16)
     pdf.add_page()
     if watermark:
         pdf.set_font(font, "B", 11)
@@ -255,15 +267,42 @@ def render_blocks_pdf(blocks: List[Block], footer: str = "", watermark: str = ""
             pdf.set_font(font, "", 9.5)
             pdf.multi_cell(0, 5.6, text(b[1]), new_x="LMARGIN", new_y="NEXT")
         elif b[0] == "table":
-            pdf.set_font(font, "", 8.5)
+            pdf.set_font(font, "", 7 if narrow else 8.5)
             pdf.ln(1)
-            with pdf.table(line_height=5.2, text_align="LEFT") as table:
+            style = b[3] if len(b) > 3 else {}
+            align = tuple("RIGHT" if i in style.get("right", ()) else "LEFT" for i in range(len(b[1])))
+            with pdf.table(line_height=4.2 if narrow else 5.2, text_align=align, col_widths=style.get("widths")) as table:
                 for r in [b[1], *b[2]]:
                     cells = table.row()
                     for c in r:
                         cells.cell(text(c))
                 shape(*(c for r in [b[1], *b[2]] for c in r))  # the cells are drawn when the table closes
             pdf.ln(2)
+        elif b[0] in ("facts", "totals"):
+            pdf.set_font(font, "", 7.5 if narrow else 9.5)
+            height, half = (4.4 if narrow else 5.6), pdf.epw / 2
+            if b[0] == "totals":
+                left = 0 if narrow else pdf.epw * 0.35
+                for k, v in b[1]:
+                    y = pdf.get_y()
+                    pdf.set_x(pdf.l_margin + left)
+                    pdf.multi_cell((pdf.epw - left) * 0.68, height, text(k), new_x="LMARGIN", new_y="NEXT")
+                    end = pdf.get_y()
+                    pdf.set_xy(pdf.l_margin + left + (pdf.epw - left) * 0.68, y if end > y else end - height)
+                    pdf.cell((pdf.epw - left) * 0.32, height, text(v), align="R")
+                    pdf.set_y(end)
+                pdf.ln(1.5)
+            elif narrow:
+                for k, v in b[1]:
+                    pdf.multi_cell(0, height, text(f"{k}: {v}"), new_x="LMARGIN", new_y="NEXT")
+            else:  # two columns
+                for i in range(0, len(b[1]), 2):
+                    y, low = pdf.get_y(), 0.0
+                    for n, (k, v) in enumerate(b[1][i:i + 2]):
+                        pdf.set_xy(pdf.l_margin + n * half, y)
+                        pdf.multi_cell(half - 3, height, text(f"{k}: {v}"), align="L", new_x="LMARGIN", new_y="NEXT")
+                        low = max(low, pdf.get_y())
+                    pdf.set_y(low)
         elif b[0] == "signatures":
             if pdf.will_page_break(45):
                 pdf.add_page()

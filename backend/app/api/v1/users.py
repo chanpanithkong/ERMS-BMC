@@ -2,7 +2,7 @@
 import uuid
 from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 from pydantic import EmailStr, Field, model_validator
 from sqlalchemy import func, or_, select

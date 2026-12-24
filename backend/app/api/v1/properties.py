@@ -4,7 +4,7 @@ from datetime import date
 from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, Request
 from pydantic import Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.org import check_user, scoped_branch

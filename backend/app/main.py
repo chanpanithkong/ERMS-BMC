@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from app.api.v1 import agreements, approvals, audit, auth, dashboard, documents, inspections, notifications, org, properties, tenants, units, users
+from app.api.v1 import accounting, agreements, approvals, assets, audit, auth, billing, dashboard, deposits, documents, expenses, inspections, leases, maintenance, notifications, org, payments, portal, properties, reports, tenants, units, users, utilities
 # __MODULE_ROUTER_IMPORTS__
 from app.core import context
 from app.core.config import get_settings
@@ -115,6 +115,8 @@ async def integrity_exception_handler(request: Request, exc: IntegrityError):
     logger.warning("Integrity error on %s: %s", context.endpoint.get(), type(exc.orig).__name__)
     if "ex_unit_overlap" in str(exc.orig):  # BR-AGR-002, the last line of defence on PostgreSQL
         return _envelope(conflict("UNIT_NOT_AVAILABLE", "Another agreement has just taken this unit for these dates", "កិច្ចសន្យាផ្សេងទើបតែយកបន្ទប់នេះសម្រាប់កាលបរិច្ឆេទទាំងនេះ"))
+    if "uq_invoice_line_once" in str(exc.orig) or "invoice_lines.dedupe_key" in str(exc.orig):  # BR-BILL-001
+        return _envelope(conflict("ALREADY_INVOICED", "This charge was already invoiced for the period", "ថ្លៃនេះបានចេញវិក្កយបត្ររួចហើយ"))
     return _envelope(conflict("CONFLICT", "The record conflicts with existing data. Reload and try again.", "ទិន្នន័យប៉ះទង្គិចគ្នា សូមផ្ទុកឡើងវិញ"))
 
 
@@ -128,6 +130,7 @@ async def unexpected_exception_handler(request: Request, exc: Exception):
 SYSTEM_FIELDS = {
     "id", "status", "row_version", "created_at", "updated_at", "created_by", "code", "company_id", "branch_id", "tenant_code",
     "tenant_type", "classification", "version", "legal_hold", "seq", "mfa_enabled", "agreement_no", "base_price", "currency", "property_id", "unit_type_id",
+    "invoice_no", "total", "subtotal", "outstanding", "balance", "payment_no", "receipt_no",
 }
 
 
@@ -163,6 +166,9 @@ api_routers = [
     audit.router,
     dashboard.router,
     notifications.router,
+    notifications.rules_router,
+    portal.router,
+    assets.router,
     org.router,
     properties.router,
     units.router,
@@ -170,6 +176,15 @@ api_routers = [
     agreements.router,
     inspections.router,
     documents.router,
+    billing.router,
+    payments.router,
+    deposits.router,
+    accounting.router,
+    utilities.router,
+    leases.router,
+    maintenance.router,
+    expenses.router,
+    reports.router,
     # __MODULE_ROUTERS__
 ]
 for r in api_routers:

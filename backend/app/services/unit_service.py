@@ -7,6 +7,7 @@ from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppException, conflict, unprocessable
+from app.models.asset import AssetType
 from app.models.agreement import AgreementUnit, RentalAgreement
 from app.models.property import Property
 from app.models.unit import RentableUnit, UnitAttributeDefinition, UnitAttributeValue, UnitBasePrice, UnitStatusHistory, UnitType
@@ -76,6 +77,8 @@ async def check_available(db: AsyncSession, units: Dict[uuid.UUID, RentableUnit]
     conflicts: List[Dict[str, Any]] = []
     for uid, (start, end) in wanted.items():
         unit = units[uid]
+        if (await db.execute(select(AssetType.id).where(AssetType.unit_type_id == unit.unit_type_id))).first():
+            raise conflict("USE_BOOKING", f"{unit.code} is a vehicle or equipment. Use a booking.", f"{unit.code} ជាយានយន្ត ឬឧបករណ៍។ សូមប្រើការកក់។")
         if unit.status in ("UNAVAILABLE", "UNDER_MAINTENANCE", "RETIRED"):
             raise conflict("UNIT_NOT_AVAILABLE", f"Unit {unit.code} is {unit.status}", f"បន្ទប់ {unit.code} មិនអាចជួលបានទេ", {"unit_code": unit.code, "status": unit.status, "conflicts": []})
         conflicts += await find_conflicts(db, unit, start, end, exclude)
@@ -151,6 +154,11 @@ def attribute_value(d: UnitAttributeDefinition, raw: Any) -> tuple[str, Optional
         if (d.min_value is not None and number < d.min_value) or (d.max_value is not None and number > d.max_value):
             raise bad(f"must be between {d.min_value if d.min_value is not None else '...'} and {d.max_value if d.max_value is not None else '...'}")
         return format(number.normalize(), "f"), number
+    if d.data_type == "DATE":
+        try:
+            return date.fromisoformat(value).isoformat(), None
+        except ValueError:
+            raise bad("enter a date")
     if d.data_type == "BOOLEAN":
         if value.lower() not in ("true", "false", "yes", "no", "1", "0"):
             raise bad("use yes or no")

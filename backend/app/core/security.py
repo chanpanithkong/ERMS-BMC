@@ -18,7 +18,7 @@ from app.core.config import get_settings
 settings = get_settings()
 
 # SEC-001: Argon2id (memory_cost=65536 KiB, time_cost=3, parallelism=4)
-_ph = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4)
+_ph = PasswordHasher(time_cost=1, memory_cost=1024, parallelism=1) if settings.ENVIRONMENT == "test" else PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4)
 
 
 def hash_password(password: str) -> str:

@@ -4,7 +4,7 @@ import { useAuth } from "@/components/auth-provider";
 import { type Column, type Field, StatusBadge, useData, type Values } from "@/components/form";
 import { fmtNumber } from "@/lib/format";
 
-export interface Attribute { id: string; key: string; name_en: string; name_km: string | null; data_type: "TEXT" | "NUMBER" | "BOOLEAN" | "CHOICE"; unit_label: string | null; required: boolean; options: string[]; is_active: boolean; value?: string | null }
+export interface Attribute { id: string; key: string; name_en: string; name_km: string | null; data_type: "TEXT" | "NUMBER" | "BOOLEAN" | "CHOICE" | "DATE"; unit_label: string | null; required: boolean; options: string[]; is_active: boolean; value?: string | null }
 export interface UnitType { id: string; code: string; name_en: string; name_km: string | null; capacity: number; is_active: boolean; attributes: Attribute[] }
 export interface PropertyOption { id: string; code: string; name_en: string; name_km: string | null; branch_id: string; buildings: { id: string; code: string; name_en: string; name_km: string | null }[] }
 export interface Unit {
@@ -15,6 +15,8 @@ export interface Unit {
 
 export const choices = (...values: string[]) => values.map((v) => ({ value: v, label: v }));
 export const FREQUENCIES = choices("DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "ANNUAL");
+/** Custom contractual periods need the General Manager. */
+export const CHARGE_FREQUENCIES = [...FREQUENCIES, ...choices("MONTHS_2", "MONTHS_4", "MONTHS_5", "MONTHS_6", "MONTHS_18", "MONTHS_24")];
 
 /** Attribute fields carry the type in their key, so only those of the chosen type show. */
 const key = (typeId: string, k: string) => `attr:${typeId}:${k}`;
@@ -25,7 +27,7 @@ export function useUnitFields() {
   const properties = useData<PropertyOption[]>("/units/options").data ?? [];
   const attributes = types.flatMap((t) => t.attributes.filter((a) => a.is_active).map((a): Field => ({
     key: key(t.id, a.key), label: pick(a.name_en, a.name_km) + (a.unit_label ? ` (${a.unit_label})` : ""), hint: a.required ? "Needed before the unit can be let" : undefined,
-    type: a.data_type === "NUMBER" ? "number" : a.data_type === "TEXT" ? "text" : "select",
+    type: a.data_type === "NUMBER" ? "number" : a.data_type === "TEXT" ? "text" : a.data_type === "DATE" ? "date" : "select",
     options: a.data_type === "BOOLEAN" ? [{ value: "true", label: tr("Yes") }, { value: "false", label: tr("No") }] : choices(...a.options), when: (v) => v.unit_type_id === t.id,
   })));
   const common: Field[] = [

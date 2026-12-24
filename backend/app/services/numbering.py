@@ -23,6 +23,12 @@ DOC_TYPES = {
     "PAYMENT": "PAY-{BRANCH}-{YYYY}-{SEQ:5}",
     "REFUND": "RF-{BRANCH}-{YYYY}-{SEQ:5}",
     "JOURNAL": "JE-{YYYY}-{SEQ:6}",
+    "MAINTENANCE": "MR-{BRANCH}-{YYYY}-{SEQ:5}",
+    "WORK_ORDER": "WO-{BRANCH}-{YYYY}-{SEQ:5}",
+    "EXPENSE": "EX-{BRANCH}-{YYYY}-{SEQ:5}",
+    "VENDOR": "VEN-{SEQ:3}",
+    "BOOKING": "BK-{BRANCH}-{YYYY}-{SEQ:5}",
+    "SESSION": "CS-{BRANCH}-{YYYY}-{SEQ:4}",
 }
 _TOKEN = re.compile(r"\{([A-Z]+)(?::(\d))?\}")
 
@@ -73,6 +79,9 @@ async def next_number(db: AsyncSession, doc_type: str, company: Company, branch:
 
 
 async def create_default_sequences(db: AsyncSession, company_id, user_id=None) -> None:
+    """Also adds the document types that came with a later version."""
+    have = set((await db.execute(select(DocumentSequence.doc_type).where(DocumentSequence.company_id == company_id))).scalars())
     for doc_type, pattern in DOC_TYPES.items():
-        db.add(DocumentSequence(company_id=company_id, doc_type=doc_type, pattern=pattern, created_by=user_id))
+        if doc_type not in have:
+            db.add(DocumentSequence(company_id=company_id, doc_type=doc_type, pattern=pattern, created_by=user_id))
     await db.flush()

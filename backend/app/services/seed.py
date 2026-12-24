@@ -11,16 +11,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.rbac import DEFAULT_RBAC_MATRIX, MODULES, ROLE_DEFINITIONS, parse_flags
 from app.core.security import blind_index, encrypt_text, hash_password, mask_number
+from app.models.expense import ExpenseCategory
+from app.models.maintenance import MaintenanceCategory
+from app.models.utility import UtilityRate, UtilityType
 from app.models.auth import ApprovalLimit, PasswordHistory, Role, RolePermission, User, UserPropertyAccess, UserRole
 from app.models.base import utc_now
 from app.models.document import DocumentCategory
+from app.models.finance import Account, BankAccount
 from app.models.org import Branch, Company, Currency, ExchangeRate, FeeCode, RentalTermDefault
 from app.models.property import Building, Property, PropertyType
 from app.models.inspection import ChecklistTemplateItem
 from app.models.tenant import Tenant, TenantAddress, TenantContact, TenantIdentification, TenantRelationship
 from app.models.unit import RentableUnit, UnitAttributeDefinition, UnitAttributeValue, UnitBasePrice, UnitInventoryItem, UnitStatusHistory, UnitType
 from app.services.common import audit, get_system_settings
+from app.services.deposit_service import bring_in_old_funds
+from app.services.messaging import ensure_rules
 from app.services.numbering import create_default_sequences, next_number
+from app.services.utility_service import bring_in_meters
+from app.services.posting import ensure_accounts
 from app.services.tenant_service import contact_key, name_key
 
 # One shared password for the demo accounts. Keep in sync with DEMO_ACCOUNTS in frontend/src/app/login/page.tsx and README.md.
@@ -78,6 +86,20 @@ UNIT_TYPES = [
     ("PARKING", "Parking space", "ចំណតយានយន្ត", 1, []),
 ]
 
+UTILITY_TYPES = [  # (code, EN, KM, unit, method, charge)
+    ("ELECTRICITY", "Electricity", "អគ្គិសនី", "kWh", "METERED", "ELECTRICITY"), ("WATER", "Water", "ទឹក", "m3", "METERED", "WATER"), ("SHARED", "Shared cost", "ចំណាយរួម", "share", "SHARED", "SHARED_COST"),
+    ("INTERNET", "Internet", "អ៊ីនធឺណិត", "month", "FIXED", "INTERNET"),
+]
+EXPENSE_CATEGORIES = [  # (code, EN, KM, mapping, capital)
+    ("REPAIR", "Repairs", "ជួសជុល", "EXPENSE:REPAIR", False), ("MAINTENANCE", "Maintenance", "ថែទាំ", "EXPENSE:REPAIR", False), ("UTILITY", "Utilities", "ទឹកភ្លើង", "EXPENSE:UTILITY", False),
+    ("OPERATING", "Operating costs", "ចំណាយប្រតិបត្តិការ", "EXPENSE:OPERATING", False), ("MANAGEMENT_FEE", "Management fees", "ថ្លៃគ្រប់គ្រង", "EXPENSE:OPERATING", False), ("INSURANCE", "Insurance", "ធានារ៉ាប់រង", "EXPENSE:OPERATING", False),
+    ("CLEANING", "Cleaning", "សម្អាត", "EXPENSE:OPERATING", False), ("SHARED_AREA", "Shared areas", "តំបន់រួម", "EXPENSE:OPERATING", False), ("CAPITAL", "Capital improvement", "ការកែលម្អមូលធន", "EXPENSE:CAPITAL", True), ("OTHER", "Other", "ផ្សេងៗ", "EXPENSE:OPERATING", False),
+]
+MAINTENANCE_CATEGORIES = [
+    ("PLUMBING", "Plumbing", "ប្រព័ន្ធទឹក"), ("ELECTRICAL", "Electrical", "ប្រព័ន្ធអគ្គិសនី"), ("AIRCON", "Air conditioning", "ម៉ាស៊ីនត្រជាក់"), ("APPLIANCE", "Appliances and furniture", "ឧបករណ៍ និងគ្រឿងសង្ហារិម"),
+    ("DOORS", "Doors, locks and windows", "ទ្វារ សោ និងបង្អួច"), ("STRUCTURE", "Walls, roof and floor", "ជញ្ជាំង ដំបូល និងកម្រាល"), ("LIFT", "Lift", "ជណ្តើរយន្ត"), ("SAFETY", "Fire and safety", "អគ្គិភ័យ និងសុវត្ថិភាព"), ("CLEANING", "Cleaning and pests", "សម្អាត និងសត្វល្អិត"), ("OTHER", "Other", "ផ្សេងៗ"),
+]
+
 # The default move-in checklist: (area EN, area KM, item EN, item KM, required)
 CHECKLIST = [
     ("Entrance", "ច្រកចូល", "Door and lock", "ទ្វារ និងសោ", True), ("General", "ទូទៅ", "Walls and paint", "ជញ្ជាំង និងថ្នាំលាប", True), ("General", "ទូទៅ", "Floor", "កម្រាលឥដ្ឋ", True),
@@ -122,6 +144,12 @@ async def seed_reference_data(db: AsyncSession) -> None:
         await db.flush()
         for n, (key, a_en, a_km, kind, label, required, options) in enumerate(attributes):
             db.add(UnitAttributeDefinition(unit_type_id=t.id, key=key, name_en=a_en, name_km=a_km, data_type=kind, unit_label=label, required=required, options=options, sort_order=n, min_value=0 if kind == "NUMBER" else None))
+    for code, en, km, unit, method, charge in await missing(UtilityType.code, UTILITY_TYPES):
+        db.add(UtilityType(code=code, name_en=en, name_km=km, unit_of_measure=unit, billing_method=method, charge_code=charge))
+    for code, en, km, key, capital in await missing(ExpenseCategory.code, EXPENSE_CATEGORIES):
+        db.add(ExpenseCategory(code=code, name_en=en, name_km=km, mapping_key=key, is_capital=capital))
+    for code, en, km in await missing(MaintenanceCategory.code, MAINTENANCE_CATEGORIES):
+        db.add(MaintenanceCategory(code=code, name_en=en, name_km=km))
     if (await db.execute(select(ChecklistTemplateItem.id).limit(1))).first() is None:
         for n, (area, area_km, name, name_km, required) in enumerate(CHECKLIST):
             db.add(ChecklistTemplateItem(area_en=area, area_km=area_km, name_en=name, name_km=name_km, required=required, sort_order=n))
@@ -252,6 +280,25 @@ async def seed_demo_units(db: AsyncSession) -> None:
     await db.flush()
 
 
+async def seed_demo_bank(db: AsyncSession) -> None:
+    company = (await db.execute(select(Company).where(Company.code == "DEMO"))).scalar_one_or_none()
+    if not get_settings().SEED_DEMO_DATA or get_settings().ENVIRONMENT == "production" or company is None or (await db.execute(select(BankAccount.id).limit(1))).first():
+        return
+    account = (await db.execute(select(Account.id).where(Account.company_id == company.id, Account.code == "1010"))).scalar_one_or_none()
+    if account:
+        db.add(BankAccount(company_id=company.id, name="Demo Bank USD", bank_name="Demo Bank", account_holder="Demo Property Rental Co., Ltd.", account_number="000 000 000", currency="USD", account_id=account))
+
+
+async def seed_demo_prices(db: AsyncSession) -> None:
+    company = (await db.execute(select(Company).where(Company.code == "DEMO"))).scalar_one_or_none()
+    if not get_settings().SEED_DEMO_DATA or get_settings().ENVIRONMENT == "production" or company is None or (await db.execute(select(UtilityRate.id).limit(1))).first():
+        return
+    types = {t.code: t.id for t in (await db.execute(select(UtilityType))).scalars()}
+    steps = [{"upto": "10", "price": "0.30"}, {"upto": "20", "price": "0.45"}, {"upto": None, "price": "0.60"}]
+    for code, method, price, tiers in (("ELECTRICITY", "FLAT", "0.20", []), ("WATER", "TIERED", "0", steps), ("INTERNET", "FIXED", "15", [])):
+        db.add(UtilityRate(company_id=company.id, utility_type_id=types[code], method=method, currency="USD", price=Decimal(price), tiers=tiers, effective_from=date(2020, 1, 1), source_reference="Demo price, not a real tariff", status="ACTIVE"))
+
+
 async def seed_initial_data(db: AsyncSession) -> None:
     roles = await sync_roles_and_permissions(db)
     await seed_reference_data(db)
@@ -259,5 +306,14 @@ async def seed_initial_data(db: AsyncSession) -> None:
         if (await db.execute(select(Company.id).limit(1))).first() is None and (await db.execute(select(User.id).limit(1))).first() is None:
             await seed_demo_data(db, roles)
         await seed_demo_units(db)
+    for company in (await db.execute(select(Company))).scalars().all():
+        await create_default_sequences(db, company.id)
+        await ensure_accounts(db, company.id)
+    await seed_demo_bank(db)
+    await seed_demo_prices(db)
+    await db.commit()
+    await bring_in_old_funds(db)
+    await bring_in_meters(db)
+    await ensure_rules(db)
     # __SEED_MASTER_DATA__
     await db.commit()

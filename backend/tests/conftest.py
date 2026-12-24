@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import tempfile
+import uuid
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,8 @@ class As:
 
     async def req(self, method: str, path: str, expect: int | None = None, version: int | None = None, **kw):
         headers = {"Authorization": f"Bearer {self.token}", **kw.pop("headers", {})}
+        if method == "POST":
+            headers.setdefault("Idempotency-Key", uuid.uuid4().hex)
         if version is not None:
             headers["If-Match"] = str(version)
         r = await self.http.request(method, f"{API}{path}", headers=headers, **kw)
@@ -170,11 +173,56 @@ async def signed(body: dict, officer: str = "rentoff", approver: str = "gm") -> 
     return aid
 
 
-async def active(body: dict, officer: str = "rentoff", approver: str = "gm") -> str:
+async def new_tenant_code() -> tuple[str, str]:
+    """A tenant of its own, so balances of tests do not mix."""
+    off, n = await As.user("rentoff"), uuid.uuid4().int
+    branch = next(b["id"] for b in await off.get("/branches") if b["code"] == "PP1")
+    r = await off.post("/tenants", {"tenant_type": "INDIVIDUAL", "branch_id": branch, "name_en": f"Payer {n % 10**6}", "contacts": [{"contact_type": "PHONE", "value": f"+85512{n % 10**7:07d}"}]}, 201)
+    d = await off.get(f"/tenants/{r.json()['data']['id']}")
+    return d["id"], d["tenant_code"]
+
+
+async def new_tenant() -> str:
+    return (await new_tenant_code())[0]
+
+
+async def invoice(user: As, tenant_id: str, price: str, charge: str = "RENT", due=None, prop: str = "P1", issue: bool = True) -> dict:
     from datetime import date
-    aid = await signed(body, officer, approver)
+    r = await user.post("/invoices", {"tenant_id": tenant_id, "property_id": await property_id(user, prop), "due_date": str(due or date.today()), "lines": [{"charge_code": charge, "unit_price": price}]}, 201)
+    d = r.json()["data"]
+    if issue and due and due < date.today():  # issued back then: only the service can do that
+        from app.services import billing_service as bs
+        async with AsyncSessionLocal() as db:
+            inv = await bs.issue(db, None, await bs.lock_invoice(db, uuid.UUID(d["id"])), due)
+            await db.commit()
+            return {"id": d["id"], "invoice_no": inv.invoice_no}
+    return (await user.post(f"/invoices/{d['id']}/issue", expect=200)).json()["data"] if issue else d
+
+
+async def pay(user: As, tenant_id: str, amount: str, invoices: list | None = None, prop: str = "P1", expect: int = 201, **extra):
+    """A bank transfer of today. invoices: [(id, amount)] or None for the default order."""
+    from datetime import date
+    body = {"property_id": await property_id(user, prop), "tenant_id": tenant_id, "payment_date": str(date.today()), "method": "BANK_TRANSFER", "amount": amount, "currency": "USD", "reference": uuid.uuid4().hex[:12],
+            **({"allocations": [{"invoice_id": i, "amount": a} for i, a in invoices]} if invoices is not None else {}), **extra}
+    r = await user.post("/payments", {k: v for k, v in body.items() if v is not None}, expect or None)
+    return r.json()["data"] if expect == 201 else r
+
+
+async def requests_of(user: As, agreement_id: str) -> list:
+    return [i for i in await user.get(f"/invoices?agreement_id={agreement_id}&page_size=200") if i["invoice_type"] in ("DEPOSIT_REQUEST", "ADVANCE_RENT") and i["status"] in ("ISSUED", "PARTIALLY_PAID")]
+
+
+async def pay_requests(agreement_id: str, prop: str = "P1") -> None:
+    """Pay the deposit and the advance rent an agreement asks for."""
     acct = await As.user("accountant")
-    await acct.post(f"/agreements/{aid}/funds", {"kind": "DEPOSIT", "amount": body["deposit_required"], "received_on": str(date.today()), "reference": "TEST-1"}, 201)
+    due = await requests_of(acct, agreement_id)
+    if due:
+        await pay(acct, due[0]["tenant_id"], str(sum(float(i["outstanding"]) for i in due)), [(i["id"], i["outstanding"]) for i in due], prop)
+
+
+async def active(body: dict, officer: str = "rentoff", approver: str = "gm") -> str:
+    aid = await signed(body, officer, approver)
+    await pay_requests(aid)
     a = await (await As.user("gm")).get(f"/agreements/{aid}")
     assert a["status"] == "ACTIVE", (a["status"], a["activation_block"])
     return aid

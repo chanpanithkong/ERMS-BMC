@@ -16,6 +16,7 @@ from app.models.property import Property
 from app.models.tenant import Tenant, TenantAddress
 from app.models.unit import RentableUnit
 from app.services import agreement_service as ag
+from app.services.billing import CUSTOM
 from app.services.export_service import render_blocks_pdf
 
 BUILT_IN: Dict[str, str] = {
@@ -95,7 +96,8 @@ WORDS = {
            "pct": "{v}% នៃចំនួនហួសកំណត់", "fixed": "{v} ក្នុងមួយលើក", "cap": " មិនលើសពី {v}", "draft": "សេចក្តីព្រាង - មិនទាន់អាចចុះហត្ថលេខា", "built_in": "អត្ថបទគំរូ មិនទាន់ពិនិត្យដោយមេធាវី"},
 }
 TYPES = {"FIXED_TERM": ("Fixed-term lease", "ជួលមានកាលកំណត់"), "MONTH_TO_MONTH": ("Month-to-month rental", "ជួលប្រចាំខែ"), "SHORT_TERM": ("Short-term rental", "ជួលរយៈពេលខ្លី"), "COMMERCIAL": ("Commercial lease", "ជួលពាណិជ្ជកម្ម")}
-FREQUENCY = {"DAILY": ("per day", "ក្នុងមួយថ្ងៃ"), "WEEKLY": ("per week", "ក្នុងមួយសប្តាហ៍"), "MONTHLY": ("per month", "ក្នុងមួយខែ"), "QUARTERLY": ("per quarter", "ក្នុងមួយត្រីមាស"), "ANNUAL": ("per year", "ក្នុងមួយឆ្នាំ")}
+FREQUENCY = {"DAILY": ("per day", "ក្នុងមួយថ្ងៃ"), "WEEKLY": ("per week", "ក្នុងមួយសប្តាហ៍"), "MONTHLY": ("per month", "ក្នុងមួយខែ"), "QUARTERLY": ("per quarter", "ក្នុងមួយត្រីមាស"), "ANNUAL": ("per year", "ក្នុងមួយឆ្នាំ"),
+             **{k: (f"every {n} months", f"រៀងរាល់ {n} ខែ") for k, n in CUSTOM.items()}}
 CHARGES_KM = {"RENT": "ថ្លៃជួល", "SERVICE": "ថ្លៃសេវា", "PARKING": "ចំណតយានយន្ត", "COMMON_AREA": "ថ្លៃទីធ្លារួម", "INTERNET": "អ៊ីនធឺណិត", "OTHER": "ថ្លៃផ្សេងៗ"}
 KINDS = {"ESCALATION": ("increase", "ឡើងថ្លៃ"), "PROMOTION": ("promotion", "ប្រូម៉ូសិន"), "RENT_FREE": ("rent-free", "មិនគិតថ្លៃ")}
 

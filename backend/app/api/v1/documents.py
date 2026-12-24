@@ -10,8 +10,12 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.accounting import the_journal
 from app.api.v1.agreements import scoped_agreement
+from app.api.v1.expenses import scoped_expense
+from app.api.v1.finance_common import scoped
 from app.api.v1.inspections import scoped_inspection
+from app.api.v1.maintenance import scoped_request
 from app.api.v1.org import scoped_company
 from app.api.v1.properties import scoped_property
 from app.api.v1.tenants import scoped_tenant
@@ -22,8 +26,10 @@ from app.core.database import get_db
 from app.core.deps import CurrentUser, load_current_user, require_permission
 from app.core.exceptions import AppException, conflict, not_found, unauthorized, unprocessable
 from app.core.security import create_download_token, decode_token, decrypt_bytes
+from app.models.asset import AssetBooking
 from app.models.auth import User
 from app.models.base import as_utc, utc_now
+from app.models.maintenance import WorkOrder
 from app.models.document import Attachment, DocumentAccessLog, DocumentCategory, DocumentVersion
 from app.schemas.common import Code, StrictModel, ok
 from app.services.common import apply_changes, audit, get_system_settings, row
@@ -32,9 +38,10 @@ from app.services.file_check import check_type, scan
 from app.services.storage_service import load_object
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
-EntityType = Literal["COMPANY", "PROPERTY", "TENANT", "UNIT", "AGREEMENT", "INSPECTION"]  # later modules add theirs here and in SCOPED
-ENTITY_MODULE = {"COMPANY": "org", "PROPERTY": "properties", "TENANT": "tenants", "UNIT": "units", "AGREEMENT": "agreements", "INSPECTION": "inspections"}
-SCOPED = {"COMPANY": scoped_company, "PROPERTY": scoped_property, "TENANT": scoped_tenant, "UNIT": scoped_unit, "AGREEMENT": scoped_agreement, "INSPECTION": scoped_inspection}
+EntityType = Literal["COMPANY", "PROPERTY", "TENANT", "UNIT", "AGREEMENT", "INSPECTION", "MAINTENANCE", "WORK_ORDER", "EXPENSE", "JOURNAL", "ASSET_BOOKING"]  # later modules add theirs here and in SCOPED
+ENTITY_MODULE = {"COMPANY": "org", "PROPERTY": "properties", "TENANT": "tenants", "UNIT": "units", "AGREEMENT": "agreements", "INSPECTION": "inspections", "MAINTENANCE": "maintenance", "WORK_ORDER": "maintenance", "EXPENSE": "expenses", "ASSET_BOOKING": "agreements", "JOURNAL": "journals"}
+SCOPED = {"COMPANY": scoped_company, "PROPERTY": scoped_property, "TENANT": scoped_tenant, "UNIT": scoped_unit, "AGREEMENT": scoped_agreement, "INSPECTION": scoped_inspection, "MAINTENANCE": scoped_request,
+          "WORK_ORDER": lambda db, cu, i: scoped(db, cu, WorkOrder, i, "Work order"), "EXPENSE": scoped_expense, "ASSET_BOOKING": lambda db, cu, i: scoped(db, cu, AssetBooking, i, "Booking"), "JOURNAL": the_journal}
 LEVEL = {"INTERNAL": 0, "CONFIDENTIAL": 1, "RESTRICTED": 2}
 
 

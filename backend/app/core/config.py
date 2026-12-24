@@ -41,6 +41,19 @@ class Settings(BaseSettings):
     OUTBOX_DIR: str = "./outbox"
     PUBLIC_APP_URL: str = "http://localhost:3000"
 
+    # SMS gateway and Telegram bot (DP-04). Empty = the channel is off.
+    SMS_GATEWAY_URL: str = ""
+    SMS_GATEWAY_TOKEN: str = ""
+    SMS_SENDER: str = "ERMS"
+    TELEGRAM_BOT_TOKEN: str = ""
+    DELIVERY_REPORT_SECRET: str = ""  # signs the delivery reports of the gateway
+
+    # Online payments (DP-02): "" = off, SANDBOX = built-in simulator (never in production), HOSTED = provider with a payment page.
+    ONLINE_PAYMENT_PROVIDER: str = ""
+    ONLINE_PAYMENT_URL: str = ""
+    ONLINE_PAYMENT_KEY: str = ""
+    ONLINE_PAYMENT_WEBHOOK_SECRET: str = ""
+
     # Optional ClamAV daemon for upload scanning (FR-DOC-007)
     CLAMAV_HOST: str = ""
     CLAMAV_PORT: int = 3310
@@ -72,6 +85,10 @@ def _check_production(s: Settings) -> Settings:
             value = getattr(s, name)
             if "dev_only" in value or "change_me" in value or len(value) < 32:
                 raise RuntimeError(f"{name} must be set to a random value of at least 32 characters in production")
+        if s.ONLINE_PAYMENT_PROVIDER == "SANDBOX":
+            raise RuntimeError("ONLINE_PAYMENT_PROVIDER=SANDBOX is a simulator and cannot be used in production")
+    if s.ONLINE_PAYMENT_PROVIDER == "HOSTED" and not (s.ONLINE_PAYMENT_URL and s.ONLINE_PAYMENT_KEY and len(s.ONLINE_PAYMENT_WEBHOOK_SECRET) >= 16):
+        raise RuntimeError("ONLINE_PAYMENT_PROVIDER=HOSTED needs ONLINE_PAYMENT_URL, ONLINE_PAYMENT_KEY and a webhook secret of at least 16 characters")
     return s
 
 

@@ -10,18 +10,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import conflict, unprocessable
 from app.models.agreement import (
-    AgreementAmendment, AgreementFund, AgreementTenant, AgreementUnit, AgreementVersion, RentalAgreement, RentalSchedule, RentalScheduleVersion, ScheduleChargeLine,
+    AgreementAmendment, AgreementTenant, AgreementUnit, AgreementVersion, RentalAgreement, RentalSchedule, RentalScheduleVersion, ScheduleChargeLine,
 )
 from app.models.auth import ApprovalHistory, ApprovalRequest, Notification, Role, UserPropertyAccess, UserRole
 from app.models.base import utc_now
+from app.models.billing import AdvanceRent, SecurityDeposit
+from app.models.lease_end import MoveOut
 from app.models.org import Branch, Company, Currency, ExchangeRate, FeeCode, TaxCode
 from app.models.property import Property
 from app.models.tenant import Tenant
 from app.models.unit import RentableUnit, UnitType
+from app.services import deposit_service as ds
 from app.services import unit_service as us
-from app.services.billing import Bill, Line, bills, build_lines, overlapping, yearly
+from app.services.billing import CUSTOM, MONTHS, Bill, Line, bills, build_lines, overlapping, yearly
 from app.services.common import assert_transition, audit, json_safe
 from app.services.numbering import next_number
+from app.services.options import option
 
 TRANSITIONS = {
     "DRAFT": ["PENDING_APPROVAL", "CANCELLED"], "PENDING_APPROVAL": ["APPROVED", "DRAFT", "CANCELLED"], "APPROVED": ["AWAITING_SIGNATURE", "CANCELLED"],
@@ -100,7 +104,7 @@ async def compose(db: AsyncSession, company_id: uuid.UUID, v: Dict[str, Any], un
         uid = in_units(c)
         if c["charge_code"] == "RENT" and (uid is None or c["amount"] <= 0):
             raise unprocessable("RENT_REQUIRED", "Rent needs a unit and an amount above zero. Use a rent-free period for days without rent.", "ថ្លៃជួលត្រូវមានបន្ទប់ និងចំនួនធំជាងសូន្យ")
-        if v["proration_method"] == "DAILY_RATE" and c["frequency"] in ("MONTHLY", "QUARTERLY", "ANNUAL") and c.get("daily_rate") is None:
+        if v["proration_method"] == "DAILY_RATE" and c["frequency"] in MONTHS and c.get("daily_rate") is None:
             raise unprocessable("DAILY_RATE_REQUIRED", "This proration method needs a daily rate on every charge")
         since, to = (date.fromisoformat(units[uid]["start"]), units[uid]["end"] and date.fromisoformat(units[uid]["end"])) if uid else (start, until)
         s, e = c.get("start") or since, last_night(kind, c["end"]) if c.get("end") else to
@@ -192,6 +196,9 @@ async def review(db: AsyncSession, company_id: uuid.UUID, currency: str, v: Dict
             reasons.append("LONG_TERM")
     if (await db.execute(select(Tenant.id).where(Tenant.id.in_(list(tenant_ids)), Tenant.status == "FLAGGED").limit(1))).first():
         reasons.append("TENANT_FLAGGED")
+    known = {(c["unit_id"], c["charge_code"], c["frequency"]) for c in before["pricing"]["charges"]} if before else set()
+    if any(c["frequency"] in CUSTOM and (c["unit_id"], c["charge_code"], c["frequency"]) not in known for c in v["pricing"]["charges"]):
+        reasons.append("CUSTOM_BILLING_PERIOD")
     return {"discount_pct": str(discount), "reasons": reasons, "approver_roles": ["GM", "OWNER"] if reasons else ["PROPMGR", "GM", "OWNER"]}
 
 
@@ -214,9 +221,10 @@ async def preview(db: AsyncSession, a: RentalAgreement, count: int = 12) -> List
 
 
 async def received(db: AsyncSession, agreement_id: uuid.UUID) -> Dict[str, Decimal]:
-    q = select(AgreementFund.kind, func.sum(AgreementFund.amount)).where(AgreementFund.agreement_id == agreement_id, AgreementFund.voided.is_(False)).group_by(AgreementFund.kind)
-    found = {k: Decimal(x) for k, x in (await db.execute(q)).all()}
-    return {"DEPOSIT": found.get("DEPOSIT", Decimal("0")), "ADVANCE": found.get("ADVANCE", Decimal("0"))}
+    """What the deposit and advance rent ledgers hold for the agreement."""
+    held_now = (await db.execute(select(func.sum(SecurityDeposit.balance)).where(SecurityDeposit.agreement_id == agreement_id))).scalar()
+    advance = (await db.execute(select(func.sum(AdvanceRent.received - AdvanceRent.refunded)).where(AdvanceRent.agreement_id == agreement_id))).scalar()
+    return {"DEPOSIT": held_now or Decimal("0"), "ADVANCE": advance or Decimal("0")}
 
 
 def term_flag(a: RentalAgreement, today: Optional[date] = None) -> Optional[str]:
@@ -257,12 +265,13 @@ async def set_unit_rows(db: AsyncSession, a: RentalAgreement, v: Dict[str, Any],
     for uid, r in rows.items():
         if uid not in wanted:
             await db.delete(r)
+    left = set((await db.execute(select(MoveOut.unit_id).where(MoveOut.agreement_id == a.id))).scalars())
     for uid, (start, end) in wanted.items():
         r = rows.get(uid)
         if r is None:
             r = AgreementUnit(agreement_id=a.id, unit_id=uid, created_by=user_id)
             db.add(r)
-        r.occupancy_start, r.occupancy_end, r.blocking, r.shared_capacity = start, end, blocking, shared[uid] > 1
+        r.occupancy_start, r.occupancy_end, r.blocking, r.shared_capacity = start, end, blocking and uid not in left, shared[uid] > 1
     await db.flush()
 
 
@@ -319,6 +328,7 @@ async def approve(db: AsyncSession, cu: Any, a: RentalAgreement) -> None:
     version.version_status, version.approved_by = "APPROVED", cu.id
     await add_schedule(db, a, version, cu.id)
     await move(db, cu, a, "APPROVED", "approved")
+    await ds.request_money(db, cu, a)
 
 
 async def free_units(db: AsyncSession, cu: Any, a: RentalAgreement, reason: str) -> None:
@@ -338,10 +348,11 @@ async def cancel(db: AsyncSession, cu: Any, a: RentalAgreement, reason: str) -> 
     """FR-AGR-013. Money already received stays on record for the accountant to refund."""
     await free_units(db, cu, a, "Agreement cancelled")
     a.activation_block = None
+    await ds.withdraw_requests(db, cu, a, f"Agreement cancelled: {reason}")
     funds = await received(db, a.id)
     await move(db, cu, a, "CANCELLED", "cancelled", reason, received=funds)
     if any(funds.values()):
-        await notify_property(db, await db.get(Property, a.property_id), ["ACCT"], f"Cancelled agreement {a.agreement_no} has money to refund", f"Deposit {funds['DEPOSIT']}, advance {funds['ADVANCE']} {a.currency}", "/agreements/funds")
+        await notify_property(db, await db.get(Property, a.property_id), ["ACCT"], f"Cancelled agreement {a.agreement_no} has money to refund", f"Deposit {funds['DEPOSIT']}, advance {funds['ADVANCE']} {a.currency}", "/deposits")
 
 
 def content_hash(version: AgreementVersion) -> str:
@@ -359,6 +370,7 @@ async def try_activate(db: AsyncSession, cu: Any, a: RentalAgreement) -> Optiona
         a.activation_block = None
         return "ACTIVATION_BLOCKED_START_DATE"
     funds = await received(db, a.id)
+    funds["DEPOSIT"] += await ds.carried(db, a)
     block = None
     if funds["DEPOSIT"] < v.deposit_required and not a.deposit_waived:
         block = "ACTIVATION_BLOCKED_DEPOSIT"
@@ -371,6 +383,8 @@ async def try_activate(db: AsyncSession, cu: Any, a: RentalAgreement) -> Optiona
             await notify_property(db, await db.get(Property, a.property_id), ["PROPMGR"], f"Agreement {a.agreement_no} cannot start", "The deposit has not been received" if "DEPOSIT" in block else "The advance rent has not been received", f"/agreements/{a.id}")
         return block
     a.activation_block, a.activated_at = None, utc_now()
+    from app.services import lease_service as ls
+    await ls.renewed(db, cu, a)
     await move(db, cu, a, "ACTIVE", "activated", start_date=v.start_date)
     await _tenants_active(db, cu, a)
     return None
@@ -463,7 +477,7 @@ async def amended(db: AsyncSession, a: RentalAgreement, version: AgreementVersio
         _close(v["pricing"], uid, c["charge_code"], (since - timedelta(days=1)).isoformat())
         if c["amount"] is not None:
             merged = {**(current or {"description": None, "tax_code_id": None, "daily_rate": None, "frequency": "MONTHLY"}), **{k: x for k, x in c.items() if x is not None}}
-            if v["proration_method"] == "DAILY_RATE" and c.get("daily_rate") is None and merged["frequency"] in ("MONTHLY", "QUARTERLY", "ANNUAL"):
+            if v["proration_method"] == "DAILY_RATE" and c.get("daily_rate") is None and merged["frequency"] in MONTHS:
                 raise unprocessable("DAILY_RATE_REQUIRED", "This proration method needs a daily rate on every charge")
             v["pricing"]["charges"].append({**merged, "unit_id": uid, "start": since.isoformat(), "end": known[uid]["end"] if uid else after.isoformat() if after else None})
     if any(u["unit_id"] not in {c["unit_id"] for c in v["pricing"]["charges"] if c["charge_code"] == "RENT"} for u in v["units"]):
@@ -547,11 +561,14 @@ async def apply_amendment(db: AsyncSession, cu: Any, a: RentalAgreement, am: Agr
                 new={"version": new.version_no, "effective_from": am.effective_from, **{k: v[k] for k in changed}}, reason=am.reason)
     await us.hold(db, cu, [units[u] for u in held(v)], f"Agreement {a.agreement_no} amended")
     await us.release(db, cu, [units[u] for u in gone], f"Agreement {a.agreement_no} amended")
+    await db.flush()
+    await ds.request_money(db, cu, a)  # a higher deposit is asked for as a top-up
 
 
 # ------------------------------------------------------------------------------- daily job
 async def run_agreement_jobs(db: AsyncSession) -> Dict[str, int]:
     """Start agreements whose day has come and flag those near or past their end. Safe to run any number of times."""
+    from app.services.messaging import raise_event
     done = {"activated": 0, "blocked": 0, "flagged": 0}
     ids = (await db.execute(select(RentalAgreement.id).where(RentalAgreement.status == "SCHEDULED", RentalAgreement.start_date <= date.today()))).scalars().all()
     for aid in ids:
@@ -559,13 +576,14 @@ async def run_agreement_jobs(db: AsyncSession) -> Dict[str, int]:
         if a.status == "SCHEDULED":
             done["blocked" if await try_activate(db, None, a) else "activated"] += 1
         await db.commit()
-    soon = date.today() + timedelta(days=EXPIRY_ALERT_DAYS)
+    steps = sorted({int(n) for n in await option(db, "renewal_alert_days")} | {EXPIRY_ALERT_DAYS})
+    soon = date.today() + timedelta(days=steps[-1])
     for a in (await db.execute(select(RentalAgreement).where(RentalAgreement.status == "ACTIVE", RentalAgreement.end_date <= soon).with_for_update())).scalars().all():
-        flag = term_flag(a)
-        if flag and a.term_alert != flag:
+        flag = "END_REACHED" if a.end_date < date.today() else next(f"DAYS_{n}" for n in steps if a.end_date <= date.today() + timedelta(days=n))
+        if a.term_alert != flag:
             a.term_alert = flag
-            text = "The end date has passed. Decide: renew, extend, change to month-to-month, or move out." if flag == "END_REACHED" else "Decide on renewal, extension, month-to-month or move-out."
-            await notify_property(db, await db.get(Property, a.property_id), ["PROPMGR", "RENTOFF"], f"Agreement {a.agreement_no} ends on {a.end_date:%d/%m/%Y}", text, f"/agreements/{a.id}")
+            prop = await db.get(Property, a.property_id)
+            await raise_event(db, "AGREEMENT_EXPIRY", f"{a.id}:{a.end_date}:{flag}", {"number": a.agreement_no, "date": f"{a.end_date:%d/%m/%Y}", "property": (prop.name_en, prop.name_km)}, tenant_id=a.primary_tenant_id, prop=prop, href=f"/agreements/{a.id}", tenant_href="/portal", severity="WARNING")
             done["flagged"] += 1
     for u in (await db.execute(select(RentableUnit).where(RentableUnit.status == "RESERVED").with_for_update())).scalars().all():
         await us.release(db, None, [u], "No agreement holds this unit any more")

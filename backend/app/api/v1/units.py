@@ -5,7 +5,7 @@ import re
 import uuid
 from datetime import date
 from decimal import Decimal
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Sequence
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from fastapi.responses import Response
 from openpyxl import load_workbook
@@ -48,7 +48,7 @@ class AttributeBody(StrictModel):
     key: str = Field(..., pattern=r"^[a-z][a-z0-9_]{0,29}$")
     name_en: str = Field(..., min_length=2, max_length=80)
     name_km: Optional[str] = Field(default=None, max_length=80)
-    data_type: Literal["TEXT", "NUMBER", "BOOLEAN", "CHOICE"]
+    data_type: Literal["TEXT", "NUMBER", "BOOLEAN", "CHOICE", "DATE"]
     unit_label: Optional[str] = Field(default=None, max_length=15)
     required: bool = False
     options: List[str] = Field(default_factory=list, max_length=50)
@@ -312,7 +312,7 @@ async def import_template(cu: CurrentUser = Depends(require_permission("units", 
     return Response("\ufeff" + body, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="units-import.csv"'})
 
 
-def _read_rows(name: str, data: bytes) -> List[Dict[str, str]]:
+def _table(name: str, data: bytes) -> List[List[str]]:
     if name.lower().endswith(".csv"):
         try:
             table = list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
@@ -330,13 +330,31 @@ def _read_rows(name: str, data: bytes) -> List[Dict[str, str]]:
     table = [[c.strip() for c in r] for r in table if any(c.strip() for c in r)]
     if not table:
         raise unprocessable("INVALID_FILE", "The file is empty")
+    if len(table) - 1 > MAX_IMPORT:
+        raise unprocessable("TOO_MANY_ROWS", f"Import at most {MAX_IMPORT} rows at a time")
+    return table
+
+
+async def read_table(db: AsyncSession, file: UploadFile, columns: Sequence[str], required: Sequence[str]) -> List[Dict[str, str]]:
+    """The rows of an uploaded CSV or Excel file with known columns."""
+    limit = (await get_system_settings(db)).max_upload_mb * 1024 * 1024
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise unprocessable("FILE_TOO_LARGE", "The file is too large")
+    table = _table(file.filename or "file.csv", data)
+    header = [h.lower() for h in table[0]]
+    if set(header) - set(columns) - {""} or set(required) - set(header):
+        raise unprocessable("INVALID_COLUMNS", f"The first row must hold: {', '.join(columns)}")
+    return [dict(zip(header, r)) for r in table[1:]]
+
+
+def _read_rows(name: str, data: bytes) -> List[Dict[str, str]]:
+    table = _table(name, data)
     header = [h.lower() for h in table[0]]
     unknown = [h for h in header if h and h not in IMPORT_COLUMNS and not h.startswith("attr:")]
     missing = [h for h in ("code", "property_code", "unit_type_code", "size", "base_price") if h not in header]
     if unknown or missing:
         raise unprocessable("INVALID_COLUMNS", "; ".join(filter(None, [f"Unknown columns: {', '.join(unknown)}" if unknown else "", f"Missing columns: {', '.join(missing)}" if missing else ""])))
-    if len(table) - 1 > MAX_IMPORT:
-        raise unprocessable("TOO_MANY_ROWS", f"Import at most {MAX_IMPORT} units at a time")
     return [dict(zip(header, r)) for r in table[1:]]
 
 
@@ -441,11 +459,12 @@ async def change_unit_status(unit_id: uuid.UUID, payload: StatusBody, cu: Curren
     target, manual = payload.to_status, {
         "UNAVAILABLE": ["AVAILABLE", "RETIRED"], "AVAILABLE": ["UNDER_MAINTENANCE", "RETIRED"], "OCCUPIED": ["UNDER_MAINTENANCE"], "UNDER_MAINTENANCE": ["AVAILABLE", "OCCUPIED", "RETIRED"]}
     if u.status == "OCCUPIED" and target == "AVAILABLE":  # AT-PROP-02
-        raise conflict("MOVE_OUT_INCOMPLETE", "Complete the move-out first: inspection, key return and final readings", "ត្រូវបញ្ចប់ការប្រគល់បន្ទប់វិញជាមុនសិន",
-                       {"open_steps": ["move-out inspection", "key return", "final meter readings"]})
+        from app.services.lease_service import open_steps
+        steps = await open_steps(db, u) or ["move-out inspection"]
+        raise conflict("MOVE_OUT_INCOMPLETE", f"Complete the move-out first: {', '.join(steps)}", "ត្រូវបញ្ចប់ការប្រគល់បន្ទប់វិញជាមុនសិន", {"open_steps": steps})
     us.assert_transition(manual, u.status, target, "Unit")
     moved_in = (await db.execute(select(AgreementUnit.id).join(RentalAgreement, RentalAgreement.id == AgreementUnit.agreement_id).where(
-        AgreementUnit.unit_id == u.id, RentalAgreement.status == "ACTIVE", AgreementUnit.moved_in_on.is_not(None)).limit(1))).first() is not None
+        AgreementUnit.unit_id == u.id, AgreementUnit.blocking.is_(True), AgreementUnit.moved_in_on.is_not(None)).limit(1))).first() is not None
     if target == "RETIRED":
         if await us.has_commitment(db, u.id):
             raise conflict("UNIT_HAS_AGREEMENT", "The unit has an active or future agreement", "បន្ទប់នេះមានកិច្ចសន្យាសកម្ម ឬនាពេលខាងមុខ")

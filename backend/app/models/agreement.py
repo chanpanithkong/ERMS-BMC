@@ -36,7 +36,7 @@ class RentalAgreement(Base, UUIDMixin, TimestampMixin, VersionMixin):
     activation_block: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)  # why it is not Active yet
     deposit_waived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     advance_waived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    term_alert: Mapped[Optional[str]] = mapped_column(String(15), nullable=True)  # last alert sent: EXPIRING END_REACHED
+    term_alert: Mapped[Optional[str]] = mapped_column(String(15), nullable=True)  # last alert sent: DAYS_90 DAYS_60 DAYS_30 END_REACHED
     internal_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 

@@ -16,7 +16,7 @@ from app.core.database import get_db
 from app.core.deps import CurrentUser, require_permission
 from app.core.exceptions import conflict, unprocessable
 from app.models.agreement import (
-    AgreementAmendment, AgreementFund, AgreementTenant, AgreementUnit, AgreementVersion, RentalAgreement, RentalSchedule, RentalScheduleVersion, ScheduleChargeLine,
+    AgreementAmendment, AgreementTenant, AgreementUnit, AgreementVersion, RentalAgreement, RentalSchedule, RentalScheduleVersion, ScheduleChargeLine,
 )
 from app.models.auth import ApprovalHistory, ApprovalRequest, User
 from app.models.document import Attachment
@@ -27,17 +27,24 @@ from app.models.tenant import Tenant
 from app.models.unit import RentableUnit
 from app.schemas.common import StrictModel, ok
 from app.services import agreement_service as ag
+from app.services import deposit_service as ds
 from app.services import unit_service as us
 from app.services.agreement_document import render_agreement
 from app.services.approval_service import create_request, decide, on_decision
-from app.services.billing import Bill, Line, bills
+from app.services.billing import CUSTOM, FREQUENCIES, Bill, Line, bills
 from app.services.common import apply_sort, audit, check_version, deny_as_missing, json_safe, like, paginate, row
 from app.services.document_service import store_generated
 
 router = APIRouter(tags=["Agreements"])
 
 Money = Annotated[Decimal, Field(ge=0, max_digits=18, decimal_places=2), AfterValidator(lambda v: v.quantize(Decimal("0.01")))]
-Frequency = Literal["DAILY", "WEEKLY", "MONTHLY", "QUARTERLY", "ANNUAL"]
+def _frequency(v: str) -> str:
+    if v not in FREQUENCIES and v not in CUSTOM:
+        raise ValueError("Unknown billing period")
+    return v
+
+
+Frequency = Annotated[str, AfterValidator(_frequency)]  # or MONTHS_2 .. MONTHS_60, with approval of the General Manager
 ChargeCode = Annotated[str, Field(min_length=1, max_length=30, pattern=r"^[A-Z0-9][A-Z0-9._/-]*$")]
 Text = Annotated[Optional[str], Field(max_length=4000)]
 Reason = Annotated[str, Field(min_length=3, max_length=1000)]
@@ -115,6 +122,7 @@ class TermsIn(StrictModel):
     tax_treatment: Text = None
     fit_out: Text = None
     no_deposit_reason: Text = None
+    early_termination: Text = None  # a termination fee needs this clause
     other_terms: Text = None
 
 
@@ -169,13 +177,6 @@ class SignBody(StrictModel):
     signed_on: date
     signatory: str = Field(..., min_length=2, max_length=150)
     attachment_id: Optional[uuid.UUID] = None
-
-
-class FundBody(StrictModel):
-    kind: Literal["DEPOSIT", "ADVANCE"]
-    amount: Money
-    received_on: date
-    reference: str = Field(..., min_length=2, max_length=80)
 
 
 class ReasonBody(StrictModel):
@@ -412,62 +413,6 @@ async def update_draft(agreement_id: uuid.UUID, payload: AgreementBody, request:
     return ok({"id": str(a.id), "status": a.status, "row_version": a.row_version, **warnings})
 
 
-# ------------------------------------------------------------------------------- deposits and advance rent (until payments exist, Phase 3)
-@router.get("/agreements/funds")
-async def list_funds(page: int = 1, page_size: int = 25, cu: CurrentUser = Depends(require_permission("deposits", "create")), db: AsyncSession = Depends(get_db)):
-    """Agreements that wait for money, for the accountant. Shows no contract terms."""
-    stmt = (select(RentalAgreement).join(AgreementVersion, AgreementVersion.id == RentalAgreement.current_version_id)
-            .where(RentalAgreement.property_id.in_(select(Property.id).where(cu.property_filter())), RentalAgreement.status.in_(("APPROVED", "AWAITING_SIGNATURE", "SCHEDULED", "ACTIVE")) | (
-                (RentalAgreement.status == "CANCELLED") & exists().where(AgreementFund.agreement_id == RentalAgreement.id, AgreementFund.voided.is_(False))),
-                or_(AgreementVersion.deposit_required > 0, AgreementVersion.advance_rent > 0)).order_by(RentalAgreement.start_date.desc(), RentalAgreement.id))
-    rows, total, page, page_size = await paginate(db, stmt, page, page_size)
-    versions = {v.id: v for v in (await db.execute(select(AgreementVersion).where(AgreementVersion.id.in_([r.current_version_id for r in rows])))).scalars()}
-    funds: Dict[uuid.UUID, list] = {}
-    for f in (await db.execute(select(AgreementFund).where(AgreementFund.agreement_id.in_([r.id for r in rows])).order_by(AgreementFund.received_on))).scalars():
-        funds.setdefault(f.agreement_id, []).append(row(f))
-    out = []
-    for base, r in zip(await _list_rows(db, rows), rows):
-        got = await ag.received(db, r.id)
-        out.append({**{k: base[k] for k in ("id", "agreement_no", "status", "start_date", "currency", "tenant_code", "tenant_en", "tenant_km", "property_code", "units", "deposit_waived", "advance_waived", "activation_block")},
-                    "deposit_required": str(versions[r.current_version_id].deposit_required), "advance_rent": str(versions[r.current_version_id].advance_rent),
-                    "deposit_received": str(got["DEPOSIT"]), "advance_received": str(got["ADVANCE"]), "funds": funds.get(r.id, [])})
-    return ok(out, page=page, page_size=page_size, total=total)
-
-
-@router.post("/agreements/{agreement_id}/funds", status_code=201)
-async def record_fund(agreement_id: uuid.UUID, payload: FundBody, cu: CurrentUser = Depends(require_permission("deposits", "create")), db: AsyncSession = Depends(get_db)):
-    a = await scoped_agreement(db, cu, agreement_id, lock=True)
-    _state(a, "APPROVED", "AWAITING_SIGNATURE", "SCHEDULED", "ACTIVE")
-    if payload.received_on > date.today():
-        raise unprocessable("INVALID_DATE", "The date is in the future", "កាលបរិច្ឆេទស្ថិតនៅពេលអនាគត")
-    v = await ag.version_of(db, a)
-    due = (v.deposit_required if payload.kind == "DEPOSIT" else v.advance_rent) - (await ag.received(db, a.id))[payload.kind]
-    if payload.amount <= 0 or payload.amount > due:
-        raise unprocessable("INVALID_AMOUNT", f"Enter an amount up to {max(due, Decimal('0.00'))} {a.currency}", f"សូមបញ្ចូលចំនួនមិនលើសពី {max(due, Decimal('0.00'))} {a.currency}", {"outstanding": str(due)})
-    f = AgreementFund(agreement_id=a.id, created_by=cu.id, **payload.model_dump())
-    db.add(f)
-    await audit(db, cu, "agreement.fund_received", "Agreement", a.id, new=payload.model_dump())
-    if a.status == "SCHEDULED":
-        await ag.try_activate(db, cu, a)
-    await db.commit()
-    return ok({"id": str(f.id), "status": a.status, "activation_block": a.activation_block})
-
-
-@router.post("/agreements/{agreement_id}/funds/{fund_id}/void")
-async def void_fund(agreement_id: uuid.UUID, fund_id: uuid.UUID, payload: ReasonBody, cu: CurrentUser = Depends(require_permission("deposits", "update")), db: AsyncSession = Depends(get_db)):
-    """For an entry made by mistake. Not possible once the agreement started on it."""
-    a = await scoped_agreement(db, cu, agreement_id, lock=True)
-    f = (await db.execute(select(AgreementFund).where(AgreementFund.id == fund_id, AgreementFund.agreement_id == a.id).with_for_update())).scalar_one_or_none()
-    if f is None:
-        raise await deny_as_missing(db, cu, "AgreementFund", fund_id, "Receipt entry")
-    if f.voided or a.status == "ACTIVE":
-        raise conflict("INVALID_STATE_TRANSITION", "This entry cannot be cancelled any more")
-    f.voided, f.void_reason = True, payload.reason
-    await audit(db, cu, "agreement.fund_voided", "Agreement", a.id, old={"kind": f.kind, "amount": f.amount, "reference": f.reference}, reason=payload.reason)
-    await db.commit()
-    return ok({"id": str(f.id), "voided": True})
-
-
 # ------------------------------------------------------------------------------- one agreement
 @router.get("/agreements/{agreement_id}")
 async def get_agreement(agreement_id: uuid.UUID, cu: CurrentUser = Depends(require_permission("agreements", "view")), db: AsyncSession = Depends(get_db)):
@@ -663,6 +608,11 @@ async def _waiver_decided(db: AsyncSession, cu: CurrentUser, req: ApprovalReques
     a.deposit_waived, a.advance_waived = a.deposit_waived or req.payload["deposit"], a.advance_waived or req.payload["advance"]
     a.row_version += 1
     await audit(db, cu, "agreement.conditions_waived", "Agreement", a.id, new=req.payload, reason=req.reason)
+    kinds = tuple(k for k, on in (("DEPOSIT_REQUEST", req.payload["deposit"]), ("ADVANCE_RENT", req.payload["advance"])) if on)
+    await ds.withdraw_requests(db, cu, a, "Waived by approval", kinds)
+    deposit = await ds.deposit_of(db, a, create=False)
+    if deposit and req.payload["deposit"] and deposit.balance == 0:
+        deposit.status = "WAIVED"
     if a.status == "SCHEDULED":
         await ag.try_activate(db, cu, a)
 

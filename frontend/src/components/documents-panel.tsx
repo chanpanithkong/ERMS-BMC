@@ -12,7 +12,7 @@ interface Version { id: string; version_no: number; file_name: string; size_byte
 interface Doc { id: string; title: string; category_en: string; category_km: string | null; classification: string; document_date: string | null; expiry_date: string | null; current_version: number; legal_hold: boolean; versions: Version[] }
 interface Category { id: string; code: string; name_en: string; name_km: string | null; classification: string; is_active: boolean }
 
-export function DocumentsPanel({ entityType, entityId }: { entityType: "COMPANY" | "PROPERTY" | "TENANT" | "UNIT" | "AGREEMENT" | "INSPECTION"; entityId: string }) {
+export function DocumentsPanel({ entityType, entityId }: { entityType: "COMPANY" | "PROPERTY" | "TENANT" | "UNIT" | "AGREEMENT" | "INSPECTION" | "MAINTENANCE" | "WORK_ORDER" | "EXPENSE" | "JOURNAL" | "ASSET_BOOKING"; entityId: string }) {
   const { tr, can, pick, settings } = useAuth();
   const docs = useData<Doc[]>(`/documents?entity_type=${entityType}&entity_id=${entityId}`);
   const cats = useData<Category[]>("/documents/categories");

@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { Badge, Button, Card, cn, Input, Modal, PaginationBar, Select, Th, usePagination } from "@/components/ui";
-import { ApiError, apiFetch, apiFetchPage, errorText, query, type FieldIssue } from "@/lib/api";
+import { ApiError, apiFetch, apiFetchPage, errorText, query, type FieldIssue, type PageMeta } from "@/lib/api";
 
 // ------------------------------------------------------------------ small pieces
 export function Notice({ tone = "danger", children }: { tone?: "danger" | "success" | "warning"; children: React.ReactNode }) {
@@ -15,7 +15,8 @@ export function Notice({ tone = "danger", children }: { tone?: "danger" | "succe
 }
 
 export function StatusBadge({ status }: { status: string }) {
-  const tone = { AVAILABLE: "emerald", COMPLETED: "emerald", EXECUTED: "emerald", GOOD: "emerald", OCCUPIED: "blue", RESERVED: "blue", SCHEDULED: "blue", IN_PROGRESS: "blue", PENDING_APPROVAL: "amber", AWAITING_SIGNATURE: "amber", UNDER_MAINTENANCE: "amber", FAIR: "amber", DAMAGED: "rose", MISSING: "rose", CANCELLED: "rose", ACTIVE: "emerald", APPROVED: "emerald", CLEAN: "emerald", RESOLVED: "emerald", PROSPECT: "blue", INVITED: "blue", CONFIDENTIAL: "blue", PENDING: "amber", OPEN: "amber", DRAFT: "amber", ROUTED: "amber", NOT_SCANNED: "amber", FLAGGED: "rose", REJECTED: "rose", RESTRICTED: "rose", DENIED: "rose" } as const;
+  const tone = { SUBMITTED: "blue", BOOKED: "blue", CHECKED_OUT: "amber", RETURNED: "emerald", INVITED: "blue", QUEUED: "amber", SENT: "blue", DELIVERED: "emerald", REVIEW: "amber", UNDER_REVIEW: "amber", ASSIGNED: "blue", AWAITING_PARTS: "amber", VERIFIED: "emerald", OFFERED: "blue", ACCEPTED: "emerald", DECLINED: "rose", CONVERTED: "emerald", URGENT: "rose", HIGH: "amber", NORMAL: "slate", LOW: "slate", VALID: "emerald", ALLOCATED: "emerald", BILLED: "emerald", AVAILABLE: "emerald", COMPLETED: "emerald", EXECUTED: "emerald", GOOD: "emerald", OCCUPIED: "blue", RESERVED: "blue", SCHEDULED: "blue", IN_PROGRESS: "blue", PENDING_APPROVAL: "amber", AWAITING_SIGNATURE: "amber", UNDER_MAINTENANCE: "amber", FAIR: "amber", DAMAGED: "rose", MISSING: "rose", CANCELLED: "rose", ACTIVE: "emerald", APPROVED: "emerald", CLEAN: "emerald", RESOLVED: "emerald", PROSPECT: "blue", CONFIDENTIAL: "blue", PENDING: "amber", OPEN: "amber", DRAFT: "amber", ROUTED: "amber", NOT_SCANNED: "amber", FLAGGED: "rose", REJECTED: "rose", RESTRICTED: "rose", DENIED: "rose",
+    READY: "emerald", WORKING: "blue", PREPARED: "blue", PAID: "emerald", ISSUED: "blue", PARTIALLY_PAID: "amber", OVERDUE: "rose", REVERSED: "rose", HELD: "emerald", PARTIALLY_HELD: "amber", IN_SETTLEMENT: "blue", DISPUTED: "rose", APPLIED: "emerald", POSTED: "emerald", REVIEWED: "emerald", COMMITTED: "emerald", PARTIAL: "amber" } as const;
   const { ts } = useAuth();
   return <Badge dot tone={tone[status as keyof typeof tone] ?? "slate"}><span>{ts(status)}</span></Badge>;
 }
@@ -85,6 +86,7 @@ export function useServerList<T>(path: string, filters: Record<string, string | 
   const [sort, setSort] = useState("");
   const [rows, setRows] = useState<T[] | null>(null);
   const [total, setTotal] = useState(0);
+  const [meta, setMeta] = useState<PageMeta | null>(null);
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
   const key = query(filters);
@@ -94,14 +96,14 @@ export function useServerList<T>(path: string, filters: Record<string, string | 
     let live = true;
     const timer = setTimeout(() => {
       apiFetchPage<T>(`${path}${query({ ...Object.fromEntries(new URLSearchParams(key)), sort, page, page_size: pageSize })}`)
-        .then((r) => { if (live) { setRows(r.data); setTotal(r.meta.total); setError(""); } })
+        .then((r) => { if (live) { setRows(r.data); setTotal(r.meta.total); setMeta(r.meta); setError(""); } })
         .catch((e) => { if (live) { setRows([]); setError(errorText(e)); } });
     }, 200); // also debounces typing
     return () => { live = false; clearTimeout(timer); };
   }, [path, key, sort, page, pageSize, tick]);
   const sortKey = sort.replace("-", "") || null;
   return {
-    rows, error, total, page, setPage, pageSize, setPageSize, sortKey, sortDir: (sort.startsWith("-") ? "desc" : "asc") as "asc" | "desc",
+    rows, meta, error, total, page, setPage, pageSize, setPageSize, sortKey, sortDir: (sort.startsWith("-") ? "desc" : "asc") as "asc" | "desc",
     toggleSort: (k: string) => { setPage(1); setSort((s) => (s === k ? `-${k}` : s === `-${k}` ? "" : k)); },
     totalPages: Math.max(1, Math.ceil(total / pageSize)), reload: useCallback(() => setTick((t) => t + 1), []),
   };
@@ -148,7 +150,7 @@ export interface Option { value: string; label: string }
 export interface Field {
   key: string;
   label: string;
-  type?: "text" | "email" | "password" | "number" | "date" | "select" | "textarea" | "checkbox" | "address" | "file" | "list";
+  type?: "text" | "email" | "password" | "number" | "date" | "datetime-local" | "select" | "textarea" | "checkbox" | "address" | "file" | "list";
   options?: Option[] | ((v: Values) => Option[]);
   required?: boolean;
   placeholder?: string;

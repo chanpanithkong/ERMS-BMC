@@ -22,7 +22,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { NAV_GROUPS, QUICK_ACTIONS, SEARCH_FALLBACK_ROUTE, SEARCH_PREFIX_ROUTES } from "@/lib/nav";
-import { PUBLIC_PATHS, type BranchOption, useAuth } from "@/components/auth-provider";
+import { isPublic, type BranchOption, useAuth } from "@/components/auth-provider";
 import { apiFetch, apiSend } from "@/lib/api";
 import { fmtNumber } from "@/lib/format";
 import { cn, Modal, Tooltip } from "@/components/ui";
@@ -571,7 +571,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
-  if (PUBLIC_PATHS.includes(pathname)) {
+  if (isPublic(pathname)) {
     return <>{children}</>;
   }
 
@@ -602,7 +602,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const visibleGroups = navGroups
     .map((g) => ({
       ...g,
-      items: g.items.filter((it) => !user.mfa_setup_required && can(it.module, it.action ?? "view")),
+      items: g.items.filter((it) => (!it.setting || settings?.[it.setting]) && !user.mfa_setup_required && can(it.module, it.action ?? "view")),
     }))
     .filter((g) => g.items.length > 0);
 

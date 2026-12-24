@@ -74,16 +74,37 @@ export async function apiFetch<T = unknown>(path: string, options: RequestInit =
   return (await (await send(path, options)).json()).data as T;
 }
 
+// One key per request that is still open. A second click or a retry after a lost answer sends the same key, so the server
+// does the work once (SRS 17.1). randomUUID exists only on HTTPS and localhost, hence getRandomValues.
+const openKeys = new Map<string, string>();
+const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+async function sendOnce<T>(path: string, options: RequestInit): Promise<T> {
+  const id = `${path} ${options.body ?? ""}`;
+  const key = openKeys.get(id) ?? newKey();
+  openKeys.set(id, key);
+  try {
+    const out = await apiFetch<T>(path, { ...options, headers: { ...(options.headers as Record<string, string>), "Idempotency-Key": key } });
+    openKeys.delete(id);
+    return out;
+  } catch (e) {
+    if (e instanceof ApiError && e.status >= 400 && e.status < 500) openKeys.delete(id); // refused: nothing was done
+    throw e;
+  }
+}
+
 /** JSON body helper. `version` is sent as If-Match for records with optimistic locking. */
 export function apiSend<T = unknown>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown, version?: number): Promise<T> {
-  return apiFetch<T>(path, {
+  const options = {
     method,
     body: body === undefined ? undefined : JSON.stringify(body),
     headers: version === undefined ? undefined : { "If-Match": String(version) },
-  });
+  };
+  return method === "POST" ? sendOnce<T>(path, options) : apiFetch<T>(path, options);
 }
 
 export interface PageMeta {
+  totals?: { currency: string; total: string; outstanding: string }[];
   page: number;
   page_size: number;
   total: number;
@@ -95,7 +116,18 @@ export async function apiFetchPage<T = unknown>(path: string): Promise<{ data: T
 }
 
 export async function downloadFile(path: string, filename: string) {
-  const url = URL.createObjectURL(await (await send(path)).blob());
+  save(await (await send(path)).blob(), filename);
+}
+
+export function query(params: Record<string, string | number | boolean | null | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined && v !== "") q.set(k, String(v));
+  const s = q.toString();
+  return s ? `?${s}` : "";
+}
+
+function save(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
@@ -105,9 +137,10 @@ export async function downloadFile(path: string, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-export function query(params: Record<string, string | number | boolean | null | undefined>): string {
-  const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined && v !== "") q.set(k, String(v));
-  const s = q.toString();
-  return s ? `?${s}` : "";
+/** Asks for a file by POST. Returns false when the server makes it later in the background. */
+export async function exportFile(path: string, body: unknown, filename: string): Promise<boolean> {
+  const res = await send(path, { method: "POST", body: JSON.stringify(body) });
+  if (res.headers.get("content-type")?.startsWith("application/json")) return false;
+  save(await res.blob(), filename);
+  return true;
 }
